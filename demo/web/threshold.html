@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · CCS'23 pTPSI 真实复现</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .real-hero { max-width: 980px; padding: 20px 0 30px; }
+    .real-hero p { color: var(--muted); font-size: 15px; max-width: 860px; }
+    .threshold-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .real-card input[type="file"] { width: 100%; margin-top: 12px; padding: 10px; border-radius: 10px; border: 1px dashed var(--line-strong); background: rgba(2,9,16,.55); color: var(--text); font-size: 12px; cursor: pointer; }
+    .real-card input[type="file"]::file-selector-button { margin-right: 10px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: rgba(56,225,208,.1); color: var(--cyan); cursor: pointer; }
+    .real-controls { display: flex; align-items: end; gap: 14px; flex-wrap: wrap; margin-top: 18px; }
+    .real-controls label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+    .real-controls select, .real-controls input[type="number"] { padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(2,9,16,.62); color: var(--text); font-size: 14px; }
+    .real-controls input[type="number"] { width: 110px; }
+    .real-controls .primary { margin-left: auto; }
+    .backend-banner { margin: 0 0 18px; padding: 13px 16px; border-radius: 12px; border: 1px solid var(--line); background: rgba(8,21,35,.62); color: var(--muted); font-size: 12px; line-height: 1.75; }
+    .backend-banner.ok { border-color: rgba(56,225,208,.36); background: rgba(56,225,208,.08); }
+    .backend-banner.warn { border-color: rgba(255,190,90,.4); background: rgba(255,190,90,.08); color: #ffd9a0; }
+    .real-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .real-preview { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(2,9,16,.5); font: 12px/1.8 "Cascadia Code", Consolas, monospace; color: var(--muted); word-break: break-all; white-space: pre-wrap; }
+    .stage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 14px; }
+    .stage-card { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: rgba(8,21,35,.55); }
+    .stage-card h3 { margin: 0 0 8px; font-size: 13px; color: var(--cyan); }
+    .stage-card .big { font-size: 28px; font-weight: 800; margin: 6px 0; }
+    .stage-card p { color: var(--muted); font-size: 11px; line-height: 1.6; margin: 6px 0; }
+    .decision-big { font-size: 34px; font-weight: 800; margin: 8px 0; }
+    .decision-accept { color: var(--cyan); }
+    .decision-reject { color: #ff9b9b; }
+    .history-bars { display: grid; gap: 8px; margin-top: 14px; }
+    .history-row { display: grid; grid-template-columns: 70px 1fr 130px; gap: 10px; align-items: center; font-size: 11px; color: var(--muted); }
+    .history-track { height: 10px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+    .history-fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--blue)); border-radius: 999px; }
+    .prob-chart-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 14px; margin-top: 14px; }
+    .chart-card { min-width: 0; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: rgba(8,21,35,.55); }
+    .chart-card h3 { margin: 0; color: var(--cyan); font-size: 12px; letter-spacing: .4px; }
+    .chart-card p { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+    .chart-card svg { display: block; width: 100%; height: auto; margin-top: 8px; }
+    .prob-controls { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(8,21,35,.45); }
+    .prob-controls label { display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
+    .prob-controls select, .prob-controls input { padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(2,9,16,.62); color: var(--text); font-size: 12px; }
+    .prob-controls input { width: 110px; }
+    .prob-controls .sample-action { align-self: end; }
+    .prob-selected { margin-top: 12px; }
+    .prob-selected .big { font-size: 30px; }
+    .prob-formula { margin-top: 12px; padding: 12px 14px; border-left: 2px solid var(--cyan); background: rgba(56,225,208,.05); color: var(--muted); font-size: 11px; line-height: 1.75; }
+    .prob-theory { margin-top: 12px; border-color: rgba(255,190,90,.3); background: rgba(255,190,90,.05); }
+    .prob-theory h3 { color: #ffd39a; }
+    .prob-no-data { color: #ffd39a; border-color: rgba(255,190,90,.3); background: rgba(255,190,90,.05); }
+    .records-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
+    .records-table { width: 100%; border-collapse: collapse; font: 11px/1.6 "Cascadia Code", Consolas, monospace; color: var(--muted); }
+    .records-table th, .records-table td { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+    .records-table th { color: var(--text); position: sticky; top: 0; background: #081523; }
+    .records-table tr.accept td { color: #9ff4df; }
+    .records-table tr.reject td { color: #ffb1b1; }
+    @media (max-width: 900px) { .prob-chart-grid { grid-template-columns: 1fr; } }
+    .sample-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(8,21,35,.5); }
+    .sample-action { border: 1px solid var(--line-strong); border-radius: 9px; padding: 8px 11px; background: rgba(2,9,16,.55); color: var(--muted); font-size: 11px; cursor: pointer; }
+    .sample-action.pass { color: var(--cyan); border-color: rgba(56,225,208,.36); }
+    .sample-action.reject { color: #ffaaaa; border-color: rgba(255,120,120,.32); }
+    .sample-action:disabled { opacity: .42; cursor: not-allowed; }
+    @media (max-width: 800px) { .threshold-grid { grid-template-columns: 1fr; } .real-controls .primary { margin-left: 0; } }
+  </style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">Ψ</div>
+        <div>
+          <div class="brand-title">PSI<span>Lab</span></div>
+          <div class="brand-sub">CCS'23 pTPSI · GS + F-count 复现</div>
+        </div>
+      </div>
+      <a class="ghost ghost-small" href="/">← 性能演示</a>
+      <a class="ghost ghost-small" href="/ptpsi">精确 PTPSI</a>
+      <a class="ghost ghost-small" href="/privacy">概率与参数裕量</a>
+      <div class="mode-pill">阈值复现</div>
+    </header>
+
+    <main>
+      <section class="screen active">
+        <div class="real-hero">
+          <div class="kicker">CCS'23 / PROBABILISTIC THRESHOLD PSI</div>
+          <h1>先做集合大小测试，<span>再决定是否求交</span>。</h1>
+          <p>本页复现官方 2023 源码中可独立运行的两阶段：GS 哈希匹配（<code>gs_hashtable.cpp</code>）和 MP-SPDZ F-count 阈值比较（<code>F-count-SPDZ.mpc</code>）。A/B 两方数据在浏览器本地哈希，服务端只接受 32 位哈希；F-count 由两个真实的 <code>semi2k</code> MPC 进程执行。</p>
+          <p class="scenario-real-note">官方仓库没有最终 PSI 阶段。本页不会把“达到门限”伪造成交集，也不会把精确交集数量转换成虚构概率。F-count 的 <code>compare_result</code> 和 <code>count</code> 才是真实协议输出。</p>
+        </div>
+      </section>
+
+      <div class="backend-banner" id="backendBanner">正在检查 CCS'23 复现环境…</div>
+
+      <section class="panel">
+        <div class="panel-label">STEP 01 · A/B 两方输入</div>
+        <div class="threshold-grid">
+          <label class="dataset-card real-card">
+            <div class="dataset-title"><span class="party-badge">A 方</span><strong>集合 A</strong><small>浏览器哈希后上传</small><span id="countA">未选择</span></div>
+            <input type="file" id="fileA" accept=".csv,.tsv,.txt,.list" />
+            <pre class="dataset-preview" id="previewA">每行一个元素；取第一个字段</pre>
+          </label>
+          <label class="dataset-card real-card">
+            <div class="dataset-title"><span class="party-badge b">B 方</span><strong>集合 B</strong><small>浏览器哈希后上传</small><span id="countB">未选择</span></div>
+            <input type="file" id="fileB" accept=".csv,.tsv,.txt,.list" />
+            <pre class="dataset-preview" id="previewB">每行一个元素；取第一个字段</pre>
+          </label>
+        </div>
+        <div class="sample-actions">
+          <button class="sample-action pass" id="sampleBtn" type="button">载入 A/B 样例（约 300 交集）</button>
+          <button class="sample-action reject" id="sampleRejectBtn" type="button">载入小交集样例</button>
+          <button class="sample-action" id="clearBtn" type="button">清空</button>
+          <span class="hint">样例是合成明文；浏览器本地 SHA-256 截断后交给 GS。真实数据集请上传自己的 CSV。</span>
+        </div>
+
+        <div class="real-controls">
+          <label>GS 容量 N
+            <select id="capacity">
+              <option value="64">64</option><option value="128">128</option><option value="256">256</option>
+              <option value="512">512</option><option value="1024" selected>1024</option><option value="2048">2048</option>
+              <option value="4096">4096</option>
+            </select>
+          </label>
+          <label>GS 轮数
+            <input type="number" id="rounds" min="1" max="64" value="10" />
+          </label>
+          <label>门限 target
+            <input type="number" id="target" min="0" max="64" value="2" />
+          </label>
+          <label>字段位数 m
+            <select id="m"><option value="16" selected>16</option><option value="32">32</option><option value="64">64</option></select>
+          </label>
+          <label>随机种子
+            <input type="number" id="seed" min="1" value="1" />
+          </label>
+          <button class="primary big" id="runBtn">运行一次真实 GS + F-count →</button>
+        </div>
+        <p class="hint" id="inputHint">建议 N >= 最大集合大小，且为 2 的幂。target 是 F-count 的阈值：count &gt; target 时通过。</p>
+      </section>
+
+      <section class="panel hidden" id="resultPanel" style="margin-top:18px">
+        <div class="panel-label">RESULT · 单次协议判定</div>
+        <div class="stage-grid">
+          <div class="stage-card">
+            <h3>STAGE 1 · GS 集合大小测试</h3>
+            <div class="big" id="gsCount">—</div>
+            <p>官方 <code>gs_hashtable.cpp</code> 的哈希匹配计数</p>
+            <p id="gsMeta">target = —</p>
+          </div>
+          <div class="stage-card">
+            <h3>STAGE 2 · MP-SPDZ F-count</h3>
+            <div class="big" id="mpcCount">—</div>
+            <p>两个 <code>semi2k</code> 进程的真实 MPC 输出</p>
+            <p id="mpcMeta">compare = —</p>
+          </div>
+        </div>
+        <div class="stage-card" id="decisionCard" style="margin-top:14px">
+          <h3>FINAL THRESHOLD DECISION</h3>
+          <div class="decision-big" id="decisionText">—</div>
+          <p id="decisionNote"></p>
+        </div>
+        <div class="real-metrics" id="metricGrid" style="margin-top:14px"></div>
+        <div class="real-preview" id="detailBox"></div>
+        <div class="data-actions" style="margin-top:14px">
+          <button class="primary" id="experimentBtn">同一数据跑 5 轮真实实验</button>
+          <button class="ghost" id="historyBtn">查看历史固定参数分析 →</button>
+          <button class="ghost" id="resetBtn">换一组数据</button>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="experimentPanel" style="margin-top:18px">
+        <div class="panel-label">EXPERIMENT · 多轮真实统计</div>
+        <div class="real-metrics" id="experimentMetrics"></div>
+        <div class="real-preview" id="experimentRows"></div>
+      </section>
+
+      <section class="panel" id="currentProbPanel" style="margin-top:18px">
+        <div class="panel-label">PROBABILITY · 当前输入的多轮经验接受概率</div>
+        <div class="threshold-prob pending" id="ccsProb" role="status" aria-live="polite">
+          <div class="threshold-prob-head">
+            <div>
+              <div class="panel-label">实验接受概率</div>
+              <p class="threshold-prob-note" id="ccsProbNote">上传 A/B 数据并运行 10 轮真实 GS + F-count 后显示</p>
+            </div>
+            <strong class="threshold-prob-value" id="ccsProbValue">—</strong>
+          </div>
+          <div class="threshold-prob-track" id="ccsProbTrack" role="progressbar" aria-label="实验接受概率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <i id="ccsProbBar"></i>
+          </div>
+        </div>
+        <div class="real-metrics" id="ccsProbMetrics" style="margin-top:14px"></div>
+        <div class="real-preview" id="ccsProbRows">等待运行当前数据的真实多轮实验…</div>
+        <div class="data-actions" style="margin-top:14px">
+          <button class="primary" id="probRunBtn">运行 10 轮真实概率实验 →</button>
+          <a class="ghost" href="/privacy" style="padding:10px 14px;border:1px solid var(--line-strong);border-radius:10px;color:var(--muted);text-decoration:none">查看概率与参数裕量说明</a>
+        </div>
+        <p class="hint" id="ccsProbHint">实验接受概率 = 满足 <code>count &gt; target</code> 的轮数 / 10；使用当前 A/B 数据和当前 target，不使用历史 summary.tsv。</p>
+        <div class="hint" style="margin-top:8px;padding:10px 12px;border-left:2px solid rgba(255,190,90,.6);background:rgba(255,190,90,.05);color:#ffd9a0">
+          这是当前数据上 GS + F-count 阶段的多轮经验接受概率，不是论文理论隐私概率，也不是完整 pTPSI 成功率。修改 target 或上传新数据后必须重新运行。
+        </div>
+      </section>
+
+      <section class="panel" id="realCurvePanel" style="margin-top:18px">
+        <div class="panel-label" style="text-transform:none;letter-spacing:.6px">CCS'23 概率门限机制——真实概率曲线</div>
+        <p class="hint" id="curveNote">
+          固定论文协议参数，自动构造不同真实交集规模 z 的 A/B 集合；每个 z 重复执行真实 GS，
+          并把该轮 GS 输出送入两个真实 <code>semi2k</code> 进程执行 F-count。
+        </p>
+        <div class="real-controls">
+          <label>交集门限 τ
+            <input type="number" id="curveTau" min="0" max="64" value="15" />
+          </label>
+          <label>GS 并行次数 k
+            <input type="number" id="curveK" min="1" max="64" value="30" />
+          </label>
+          <label>字段位数 m（安全参数）
+            <select id="curveM">
+              <option value="16" selected>16</option><option value="32">32</option><option value="64">64</option>
+            </select>
+          </label>
+          <label>GS 容量 N
+            <select id="curveN">
+              <option value="64">64</option><option value="128" selected>128</option><option value="256">256</option>
+              <option value="512">512</option><option value="1024">1024</option><option value="2048">2048</option>
+              <option value="4096">4096</option>
+            </select>
+          </label>
+          <label>每 z 实验次数
+            <input type="number" id="curveExperiments" min="1" max="50" value="5" />
+          </label>
+          <label>随机种子
+            <input type="number" id="curveSeed" min="1" value="1" />
+          </label>
+          <label>z 步长（0=自动 N/8）
+            <input type="number" id="curveZStep" min="0" max="4096" value="0" />
+          </label>
+          <button class="primary" id="curveRunBtn">运行真实 GS + F-count 曲线 →</button>
+        </div>
+        <div class="real-metrics" id="curveMetrics" style="margin-top:14px"></div>
+        <div class="real-preview" id="curveStatus">等待运行；真实 F-count 每轮约 1–3 秒，实验次数越多耗时越长。</div>
+        <svg id="curveChart" viewBox="0 0 640 340" style="display:block;width:100%;height:auto;margin-top:14px" role="img" aria-label="真实交集规模 z 与 GS 阶段、GS+F-count 阶段接受概率折线图"></svg>
+        <div class="hint" id="curveLegend" style="margin-top:6px">
+          <span style="color:#38e1d0">● GS 阶段</span>
+          <span style="color:#ffb86b;margin-left:14px">● GS+F-count 阶段</span>
+          <span style="color:#8a9bb0;margin-left:14px">◌ 完整 pTPSI（未实现，不绘制）</span>
+        </div>
+        <div class="real-preview" id="curveTable">暂无实验数据。</div>
+        <div class="hint" id="curveCaveat" style="margin-top:10px;padding:10px 12px;border-left:2px solid rgba(255,190,90,.6);background:rgba(255,190,90,.05);color:#ffd9a0">
+          <b>必须区分三段：</b><br />
+          ① GS 阶段接受率：GS count ≥ τ_GS，τ_GS = floor(5/16·k)（官方 <code>FalsePositiveTest.cpp</code> 的 <code>count ≥ target</code> 规则）。<br />
+          ② GS+F-count 阶段接受率：GS 接受且真实 <code>semi2k</code> F-count 输出 <code>compare_result=1</code>（<code>count &gt; τ</code>）。<br />
+          ③ 完整 pTPSI 最终概率：<b>未实现</b>。官方 2023 仓库没有最终 PSI 阶段；本页不把①②冒充为完整协议成功概率。
+        </div>
+        <p class="hint" id="curveMapping" style="margin-top:8px">
+          <b>论文对应依据：</b> Liu, Zhang, Qin, <i>Efficient Multiparty Probabilistic Threshold Private Set Intersection</i>,
+          ACM CCS 2023, DOI <code>10.1145/3576915.3623158</code>。
+          源码依据：<code>gs_hashtable.cpp</code>（GS count / target / m2=k+4）、
+          <code>FalsePositiveTest.cpp:365</code>（count≥target, target=(int)(5/8·1/2·Round)）、
+          <code>F-count-SPDZ.mpc</code> / <code>make_fcount_mpc.py</code>（compare_result=count&gt;target）。
+          映射：τ→F-count target；k→Round；m→GF(2<sup>m</sup>) 字段位数；N→集合大小/GS 容量；
+          τ_GS→floor(5/16·k)；k<sub>0</sub>=log2 N；m2=k<sub>0</sub>+4。
+          日志中的 GS <code>target</code> 是管线传入的 F-count 门限 τ；GS count 与 target 字段无关，
+          GS 阶段接受率在汇总时按官方 τ_GS 判定。
+          说明：论文全文未随仓库提供，ACM DOI 在当前环境返回 403；以上映射按官方源码与论文 DOI/摘要核对，
+          未直接读取定理编号的部分不写成“已证明”。
+        </p>
+      </section>
+
+      <section class="run-error hidden" id="errorPanel" role="alert">
+        <div class="run-error-head"><span class="run-error-icon">!</span><strong>运行失败</strong></div>
+        <p class="run-error-message" id="errorMessage"></p>
+        <pre class="run-error-detail hidden" id="errorDetail"></pre>
+      </section>
+
+      <section class="privacy-note">
+        <strong>如何向老师解释</strong>
+        <ul>
+          <li><b>GS</b>：两个集合经过哈希表和随机线性测试，得到“匹配轮数” <code>count</code>；这是官方 <code>gs_hashtable.cpp</code> 的真实执行结果。</li>
+          <li><b>F-count</b>：把 GS 输出的分组大小与数据送入 MP-SPDZ，用两个真实 <code>semi2k</code> 进程秘密计算 <code>count &gt; target</code>，输出 <code>compare_result</code> 和 <code>count</code>。</li>
+          <li><b>门限判定</b>：<code>compare_result=1</code> 表示达到门限，<code>0</code> 表示未达到。真实协议不会输出一个“概率百分比”；页面上的接受率来自多轮实验统计。</li>
+          <li><b>最终 PSI</b>：官方 2023 仓库没有提供最终 PSI 阶段，本页明确标注为未实现；不会用其他 PSI 或前端交集冒充。</li>
+          <li>多轮统计只改变随机种子并重复真实 GS+F-count；它统计的是该参数下的经验接受率，不是论文理论概率公式。</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/static/sha256.js"></script>
+  <script src="/static/threshold.js"></script>
+</body>
+</html>

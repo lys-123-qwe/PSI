@@ -1,0 +1,4 @@
+z	trial	seed	gs_count	gs_tau	gs_accept	mpc_compare	mpc_count	mpc_accept	pipeline_accept	agreement	gs_log	mpc_log
+0	1	7007941	0	3	0	0	0	0	0	1	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z0t1.gs.log	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z0t1.mpc.p0.log
+32	1	7040229	3	3	1	0	3	0	0	1	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z32t1.gs.log	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z32t1.mpc.p0.log
+64	1	7072517	7	3	1	1	7	1	1	1	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z64t1.gs.log	/home/heyv/psi_repro/ccs23/results/web/rc02d0f6z64t1.mpc.p0.log

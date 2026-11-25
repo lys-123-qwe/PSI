@@ -15,6 +15,9 @@ ROOT = os.path.dirname(HERE)
 WEB = os.path.join(ROOT, "web")
 sys.path.insert(0, HERE)
 
+import ptpsi_backend  # noqa: E402
+import ccs23_backend  # noqa: E402
+import privacy_backend  # noqa: E402
 import remote  # noqa: E402
 from backends import effective_backend  # noqa: E402
 from diagnostics import APP_VERSION, selfcheck, server_info  # noqa: E402
@@ -82,6 +85,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/real", "/real.html"):
             self._file(os.path.join(WEB, "real.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/ptpsi", "/ptpsi.html"):
+            self._file(os.path.join(WEB, "ptpsi.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/threshold", "/threshold.html"):
+            self._file(os.path.join(WEB, "threshold.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/privacy", "/privacy.html"):
+            self._file(os.path.join(WEB, "privacy.html"), "text/html; charset=utf-8")
+            return
+        if path == "/api/ccs23/status":
+            self._json(200, ccs23_backend.status())
+            return
+        if path == "/api/ccs23/history":
+            self._json(200, ccs23_backend.history())
+            return
+        if path == "/api/ptpsi/status":
+            query = parse_qs(parsed.query)
+            force = (query.get("force") or ["0"])[0].lower() in {"1", "true", "yes"}
+            self._json(200, ptpsi_backend.status(force=force))
+            return
+        if path == "/api/ptpsi/progress":
+            self._json(200, ptpsi_backend.progress())
             return
         if path == "/api/config":
             self._json(200, _scenario_payload())
@@ -168,6 +194,104 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 payload = cancel()
             self._json(200, payload)
+            return
+        if path == "/api/ptpsi/cancel":
+            self._json(200, ptpsi_backend.cancel())
+            return
+        if path == "/api/ptpsi/run":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > MAX_BODY:
+                    self._json(413, {"error": "请求体过大；请减少参与方数量或单方元素数"})
+                    return
+                if length <= 0:
+                    raw = b"{}"
+                else:
+                    chunks = []
+                    remaining = length
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                    raw = b"".join(chunks)
+                payload = json.loads(raw.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    self._json(400, {"error": "请求体必须是 JSON 对象"})
+                    return
+                self._json(200, ptpsi_backend.run(payload))
+            except ptpsi_backend.BusyError as exc:
+                self._json(409, {"error": str(exc)})
+            except json.JSONDecodeError:
+                self._json(400, {"error": "请求体不是合法 JSON"})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - surface to the demo UI
+                self._json(500, {"error": f"PTPSI 后端异常：{exc}"})
+            return
+        if path in ("/api/ccs23/run", "/api/ccs23/experiment", "/api/ccs23/scan", "/api/ccs23/gs-curve", "/api/ccs23/real-curve"):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > MAX_BODY:
+                    self._json(413, {"error": "请求体过大；请减少集合规模"})
+                    return
+                if length <= 0:
+                    raw = b"{}"
+                else:
+                    chunks = []
+                    remaining = length
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                    raw = b"".join(chunks)
+                payload = json.loads(raw.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    self._json(400, {"error": "请求体必须是 JSON 对象"})
+                    return
+                fn = (
+                    ccs23_backend.run if path.endswith("/run")
+                    else ccs23_backend.scan if path.endswith("/scan")
+                    else ccs23_backend.gs_curve if path.endswith("/gs-curve")
+                    else ccs23_backend.real_curve if path.endswith("/real-curve")
+                    else ccs23_backend.experiment
+                )
+                self._json(200, fn(payload))
+            except json.JSONDecodeError:
+                self._json(400, {"error": "请求体不是合法 JSON"})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"CCS23 后端异常：{exc}"})
+            return
+        if path == "/api/privacy/compute":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > MAX_BODY:
+                    self._json(413, {"error": "请求体过大"})
+                    return
+                raw = b"{}"
+                if length > 0:
+                    chunks = []
+                    remaining = length
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                    raw = b"".join(chunks)
+                payload = json.loads(raw.decode("utf-8"))
+                self._json(200, privacy_backend.compute(payload))
+            except json.JSONDecodeError:
+                self._json(400, {"error": "请求体不是合法 JSON"})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"概率模块异常：{exc}"})
             return
         if path != "/api/run":
             self._json(404, {"error": "未知接口"})
