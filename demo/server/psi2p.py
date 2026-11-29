@@ -128,6 +128,21 @@ def _host_of(url: str) -> str:
     return parsed.hostname or ""
 
 
+def mpc_capabilities() -> dict[str, Any]:
+    try:
+        import ptpsi_fcount
+        caps = ptpsi_fcount.capabilities()
+        caps["error"] = ""
+        return caps
+    except Exception as exc:  # noqa: BLE001 - capability probe must stay JSON-safe
+        return {
+            "available": False,
+            "error": str(exc),
+            "protocol_default": "",
+            "protocols": [],
+        }
+
+
 def _check_url(url: str, label: str) -> str:
     value = str(url or "").strip().rstrip("/")
     parsed = urlsplit(value)
@@ -189,7 +204,31 @@ def config() -> dict[str, Any]:
         "relay_port": int(saved.get("relay_port") or _env("PSI2P_RELAY_PORT") or 19101),
         "threads": int(saved.get("threads") or _env("PSI2P_THREADS") or max(1, min(os.cpu_count() or 1, 8))),
         "timeout_s": float(saved.get("timeout_s") or DEFAULT_TIMEOUT),
+        "mpc": mpc_capabilities(),
     }
+
+
+def gs_params(threshold: int, rounds: int | None = None, engine: str = "hash") -> dict[str, Any]:
+    """Expose the paper's GS parameters and guarantee bands to the page."""
+    if int(threshold) < 1:
+        raise Psi2PError("门限 k 必须是正整数")
+    import ptpsi
+
+    engine = str(engine or "hash").lower()
+    if engine == "mpc":
+        plan = ptpsi.gs_plan(
+            int(threshold), rounds, floor=20, ceiling=1200,
+            default_rounds=os.environ.get("PSI_MPC_GS_ROUNDS", "200"),
+        )
+        plan["engine"] = "mpc"
+    else:
+        plan = ptpsi.gs_plan(
+            int(threshold), rounds, floor=200, ceiling=20000,
+            default_rounds=os.environ.get("PSI2P_GS_ROUNDS", "2000"),
+        )
+        plan["engine"] = "hash"
+    plan["formula"] = "tau = floor(rounds * 5p/8)（CCS'23 Thm 2.6）"
+    return plan
 
 
 def info() -> dict[str, Any]:
@@ -209,6 +248,7 @@ def info() -> dict[str, Any]:
             "p2p": "Bob 直接连接 Alice 的监听端口。",
             "relay": "Bob 连接盲转发中继；中继只转发 PSI 协议字节流。",
         },
+        "mpc": mpc_capabilities(),
         "limits": {
             "parties": 2,
             "max_items_per_party": MAX_ITEMS,
@@ -349,6 +389,72 @@ def stage_text(role: str, text: str, mode: str = "raw", label: str = "") -> dict
         "expires_at": record["expires_at"],
         "node": record["node"],
         "note": "只有本节点保存这份输入；控制面只收到 stage_id。",
+    }
+
+
+def gs_snapshot(stage_id: str, a: int, b: int, bits: int,
+                challenges: list[int] | None = None) -> dict[str, Any]:
+    """Per-round GS filter: for each challenge y return SHA-256(x) for h(x)=y.
+
+    Matching the paper's pi_pSize-Test, each round filters X_i to
+    X_i^j = {x in X_i : h(x) = y_j}.  Only the SHA-256 of the filtered
+    elements leaves the node, so the control plane can test whether
+    X_1^j and X_2^j share an element without seeing either set.
+    """
+    _cleanup_staged()
+    try:
+        bits = int(bits)
+    except (TypeError, ValueError):
+        raise Psi2PError("bits 必须是整数") from None
+    if not (1 <= bits <= 24):
+        raise Psi2PError("bits 必须在 1..24")
+    a = int(a) & 0xFFFFFFFF
+    if a % 2 == 0:
+        a |= 1
+    b = int(b) & 0xFFFFFFFF
+    if not isinstance(challenges, list) or not challenges:
+        raise Psi2PError("challenges 必须是非空整数列表")
+    if len(challenges) > 20000:
+        raise Psi2PError("challenges 最多 20000 个")
+    wanted: set[int] = set()
+    for value in challenges:
+        try:
+            wanted.add(int(value) & ((1 << bits) - 1))
+        except (TypeError, ValueError):
+            raise Psi2PError("challenges 必须是整数") from None
+    with _LOCK:
+        item = _STAGED.get(str(stage_id or ""))
+        if item is None:
+            raise Psi2PError("未知或已过期的 stage_id")
+        path = item["path"]
+        role = item["role"]
+        sid = item["stage_id"]
+    salt = ("%08x:%08x:" % (a, b)).encode("ascii")
+    buckets: dict[str, list[str]] = {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                text = line.strip()
+                if not text:
+                    continue
+                x = int(text)
+                raw = hashlib.sha256(salt + str(x).encode("ascii")).digest()
+                y = int.from_bytes(raw[:4], "big") >> (32 - bits)
+                if y in wanted:
+                    buckets.setdefault(str(y), []).append(
+                        hashlib.sha256(str(x).encode("utf-8")).hexdigest()
+                    )
+    except (OSError, ValueError) as exc:
+        raise Psi2PError("读取暂存集合失败：%s" % exc) from None
+    return {
+        "ok": True,
+        "stage_id": sid,
+        "role": role,
+        "bits": bits,
+        "challenges": len(wanted),
+        "filtered": sum(len(v) for v in buckets.values()),
+        "buckets": buckets,
+        "note": "只返回命中轮的 SHA-256；未命中元素不离开节点。",
     }
 
 
@@ -708,6 +814,15 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
     bob_stage = str(payload.get("bob_stage", "")).strip()
     if not alice_stage or not bob_stage:
         raise Psi2PError("需要 alice_stage 和 bob_stage")
+    threshold_raw = payload.get("threshold")
+    threshold: int | None = None
+    if threshold_raw not in (None, ""):
+        try:
+            threshold = int(threshold_raw)
+        except (TypeError, ValueError):
+            raise Psi2PError("threshold 必须是正整数") from None
+        if threshold < 1:
+            raise Psi2PError("threshold 必须大于等于 1")
     try:
         port = int(payload.get("port") or config()["port"])
         relay_port = int(payload.get("relay_port") or config()["relay_port"])
@@ -730,6 +845,57 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
         raise Psi2PError("bob_stage 不是 Bob 节点上的输入")
 
     started = _now()
+    gs_result: dict[str, Any] | None = None
+    if payload.get("gs_gate"):
+        if threshold is None:
+            raise Psi2PError("启用 pTPSI 概率门限时必须先填门限 k")
+        engine = str(payload.get("gs_engine") or "hash").lower()
+        if engine not in {"hash", "mpc"}:
+            raise Psi2PError("gs_engine 只能是 hash 或 mpc")
+        if engine == "mpc":
+            import ptpsi_fcount
+            protocol = str(payload.get("gs_protocol") or "").lower()
+            if protocol == "auto":
+                protocol = ""
+            if protocol not in {"", "emulate", "semi2k"}:
+                raise Psi2PError("gs_protocol 只能是 auto、emulate 或 semi2k")
+            gs_result = ptpsi_fcount.mpc_size_test(
+                alice_url, bob_url, alice_stage, bob_stage, threshold,
+                payload.get("gs_rounds"),
+                payload.get("gs_max_set"),
+                protocol or None,
+            )
+        else:
+            import ptpsi
+            gs_result = ptpsi.size_test(
+                alice_url, bob_url, alice_stage, bob_stage, threshold,
+                payload.get("gs_rounds"),
+            )
+        if not gs_result["accept"]:
+            return {
+                "ok": True,
+                "available": True,
+                "mode": "distributed-2-node",
+                "transport": transport,
+                "parties": 2,
+                "protocol": "CCS'23 pTPSI (GS probabilistic size test)",
+                "result_scope": "probabilistic threshold only; bottom returned",
+                "intersection": None,
+                "threshold": threshold,
+                "decision": "reject",
+                "stage": "gs",
+                "gs": gs_result,
+                "input_a": int(alice_stage_info.get("count", 0)),
+                "input_b": int(bob_stage_info.get("count", 0)),
+                "elapsed_s": round(_now() - started, 3),
+                "cleanup": {
+                    "alice_staged_cleared": False,
+                    "bob_staged_cleared": False,
+                    "policy": "GS rejected before PSI; both staged inputs are kept until TTL so k can be retried",
+                },
+                "note": "pTPSI: the size test failed, so no PSI was started and the only output is bottom.",
+            }
+
     alice_run = ""
     bob_run = ""
     relay_id = ""
@@ -805,15 +971,39 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 intersection = int(intersection)
             except (TypeError, ValueError):
                 ok = False
+        decision = ""
+        reported_intersection = intersection
+        if ok and gs_result is not None:
+            # pTPSI: the GS test is the gate.  If it passed we proceed to PSI
+            # and return the cardinality; the exact size is not re-gated.
+            decision = "accept" if gs_result.get("accept") else "reject"
+            if decision == "reject":
+                reported_intersection = None
+        elif ok and threshold is not None:
+            decision = "accept" if intersection is not None and intersection >= threshold else "reject"
+            if decision == "reject":
+                # TPSI fallback: below k the only output is ⊥.
+                reported_intersection = None
         result = {
             "ok": ok,
             "available": True,
             "mode": "distributed-2-node",
             "transport": transport,
             "parties": 2,
-            "protocol": "BlazingFastPSI online phase",
+            "protocol": (
+                "CCS'23 pTPSI (GS size test -> BlazingFastPSI)"
+                if gs_result is not None else "BlazingFastPSI online phase"
+            ),
             "result_scope": "intersection cardinality only; element recovery is not implemented",
-            "intersection": intersection,
+            "stage": "psi" if gs_result is not None else "",
+            "gs": gs_result,
+            "intersection": reported_intersection,
+            "threshold": threshold,
+            "decision": decision,
+            "threshold_semantics": (
+                "intersection >= k accepted; otherwise only ⊥ is returned"
+                if threshold is not None else "no threshold; exact cardinality is returned"
+            ),
             "input_a": int(alice_stage_info.get("count", 0)),
             "input_b": int(bob_stage_info.get("count", 0)),
             "port": port,
@@ -826,7 +1016,10 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "run_id": alice_run,
                 "state": alice_now.get("state"),
                 "elapsed_s": alice_now.get("elapsed_s"),
-                "intersection": alice_now.get("intersection") if ok else None,
+                "intersection": (
+                    alice_now.get("intersection")
+                    if ok and decision != "reject" else None
+                ),
                 "error": alice_now.get("error", ""),
             },
             "bob": {
@@ -841,7 +1034,12 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "alice_holds": "only Alice's staged input",
                 "bob_holds": "only Bob's staged input",
                 "control_plane_received_sets": False,
-                "control_plane_received": ["stage_id", "host", "port", "status", "intersection cardinality"],
+                "control_plane_received": (
+                    ["stage_id", "host", "port", "status", "threshold k", "decision"]
+                    if threshold is not None else
+                    ["stage_id", "host", "port", "status", "intersection cardinality"]
+                ),
+                "below_threshold_leaks_cardinality": False if threshold is not None else None,
                 "relay_sees": "PSI protocol bytes only" if transport == "relay" else "not used",
                 "relay_plaintext_inspected": False,
                 "relay_payload_logged": False,
@@ -851,7 +1049,14 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "bob_staged_cleared": bool(bob_now.get("staged_cleared")),
                 "policy": "each node deletes its staged input as soon as the PSI process exits",
             },
-            "note": "Two-party exact PSI on two nodes. It is not Qin-3 and it does not return intersection elements.",
+            "note": (
+                "Two-party pTPSI demo: the GS probabilistic size test gates the run, "
+                "then BlazingFastPSI returns the cardinality. It does not return elements; "
+                "the GS statistics are computed on ell-bit hash images, not on plaintext sets."
+                if gs_result is not None else
+                "Two-party exact PSI on two nodes with an optional threshold gate; "
+                "it is not the CCS'23 probabilistic GS/F-count protocol and it does not return elements."
+            ),
         }
         if not ok:
             result["error"] = alice_now.get("error") or bob_now.get("error") or "两方 PSI 未完成"

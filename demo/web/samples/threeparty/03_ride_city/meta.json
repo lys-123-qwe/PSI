@@ -1,0 +1,18 @@
+{
+  "id": "03_ride_city",
+  "scenario": "ride",
+  "files": {
+    "A": "03_ride_city/A.txt",
+    "B": "03_ride_city/B.txt",
+    "C": "03_ride_city/C.txt"
+  },
+  "size_a": 1600,
+  "size_b": 1600,
+  "size_c": 1200,
+  "intersection": 480,
+  "threshold_pass": 400,
+  "threshold_reject": 500,
+  "capacity_n_log": 11,
+  "capacity_n": 2048,
+  "purpose": "拼车网格匹配，约 15 秒"
+}

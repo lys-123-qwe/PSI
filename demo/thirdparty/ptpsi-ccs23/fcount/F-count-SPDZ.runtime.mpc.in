@@ -1,0 +1,64 @@
+# Runtime adapter for the official CCS'23 F-count-SPDZ.mpc.
+#
+# The upstream file is kept byte-for-byte at ../F-count-SPDZ.mpc.  It cannot be
+# compiled as-is because P2_count is undefined and P1_indexarr/P2_indexarr are
+# empty.  This adapter keeps its actual structure:
+#
+#   private P1/P2 data arrays
+#   per-GS-bucket index lengths
+#   variable-length bucket comparison
+#   count = number of buckets with a non-empty intersection
+#   reveal only count > target
+#
+# It differs only in mechanical points: bucket lengths are rendered from the
+# current GS run instead of being hard-coded, integer sint is used for counting,
+# and the bit length is 64 because demo elements are 63-bit field values.  This
+# keeps emulate.x's 128-bit ring valid for comparisons.  No element or bucket
+# intersection count is revealed.
+#
+# official F-count-SPDZ.mpc sha256: {official_sha256}
+
+from util import if_else
+from Compiler import types
+
+program.bit_length = 64
+
+ROUNDS = {rounds}
+P1_LENGTHS = {p1_lengths}
+P2_LENGTHS = {p2_lengths}
+P1_COUNT = {p1_count}
+P2_COUNT = {p2_count}
+TARGET = {target}
+
+
+def set_compile(left, right):
+    result = sint(0)
+    for i in range(len(left)):
+        for j in range(len(right)):
+            result = if_else(left[i] == right[j], sint(1), result)
+    return result
+
+
+P1_data = Array(P1_COUNT, sint)
+P2_data = Array(P2_COUNT, sint)
+P1_data.input_from(0)
+# emulate.x is single-process, so the runner concatenates P1/P2 into Input-P0-0.
+P2_data.input_from({input_player_b})
+
+count = sint(0)
+p1_start = 0
+p2_start = 0
+
+for round_index in range(ROUNDS):
+    p1_len = P1_LENGTHS[round_index]
+    p2_len = P2_LENGTHS[round_index]
+    p1_set = P1_data.get_range(p1_start, p1_len)
+    p2_set = P2_data.get_range(p2_start, p2_len)
+    count.iadd(set_compile(p1_set, p2_set))
+    p1_start = p1_start + p1_len
+    p2_start = p2_start + p2_len
+
+compare_result = count > TARGET
+# Keep the upstream privacy boundary: only the threshold comparison is opened.
+print_str("COMPARE %s\n", compare_result.reveal())
+print_ln("DONE")

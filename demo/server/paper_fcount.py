@@ -1,10 +1,11 @@
 """Two-party F-count stage backed by MP-SPDZ.
 
 The official CCS'23 repository ships ``F-count-SPDZ.mpc`` as a hard-coded
-prototype.  This module wraps a corrected, parameterised circuit and a runner,
-so the demo can execute a real MPC count over GS-style buckets.  It is kept
-separate from the Qin-3 backend and from the GS timing: a successful small
-circuit run is not the paper's optimised 2^20 F-count.
+prototype.  This module wraps its variable-length bucket/index structure plus
+an adapter for the missing ``P2_count`` / per-round lengths, so the demo can
+execute a real MPC count over GS-style buckets.  It is kept separate from the
+Qin-3 backend and from the GS timing: a successful small circuit run is not the
+paper's optimised 2^20 F-count.
 
 Two execution modes are supported:
 
@@ -12,8 +13,9 @@ Two execution modes are supported:
   optimised pipeline on a lab server).  The runner must print one JSON object
   with ``ok``, ``count``, ``target``, ``compare``, ``rounds`` and
   ``elapsed_s``.
-* otherwise the bundled ``fcount/run_fcount.py`` compiles and runs the
-  parameterised circuit with MP-SPDZ ``emulate.x`` (or ``semi2k-party.x``).
+* otherwise the bundled ``fcount/run_fcount.py`` compiles and runs the official
+  ``F-count-SPDZ.mpc`` structure with MP-SPDZ ``emulate.x`` or
+  ``semi2k-party.x``.
 
 No timing is invented.  A missing runtime stays ``unavailable``, a failed run
 stays ``failed``, and the paper value ``1.62s`` is only a reference.
@@ -30,7 +32,7 @@ from typing import Any
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_RUNNER = os.path.join(ROOT, "thirdparty", "ptpsi-ccs23", "fcount", "run_fcount.py")
-DEFAULT_MPC = os.path.join(ROOT, "thirdparty", "ptpsi-ccs23", "fcount", "F-count-param.mpc.in")
+DEFAULT_MPC = os.path.join(ROOT, "thirdparty", "ptpsi-ccs23", "F-count-SPDZ.mpc")
 DEFAULT_MP_SPDZ = os.path.expanduser("~/TPSST/MP-SPDZ")
 DEFAULT_SAMPLES = os.path.join(ROOT, "thirdparty", "ptpsi-ccs23", "fcount", "samples")
 
@@ -52,8 +54,12 @@ def _runner_is_custom() -> bool:
 
 
 def _protocol() -> str:
-    value = os.environ.get("PAPER_FCOUNT_PROTOCOL", "emulate").strip().lower()
-    return value if value in {"emulate", "semi2k"} else "emulate"
+    configured = os.environ.get("PAPER_FCOUNT_PROTOCOL", "").strip().lower()
+    if configured in {"emulate", "semi2k"}:
+        return configured
+    # Prefer a real two-party run when the server has it, but never pretend
+    # that emulate.x is a network protocol.
+    return "semi2k" if os.path.isfile(os.path.join(mp_spdz_dir(), "semi2k-party.x")) else "emulate"
 
 
 def _timeout_s() -> float:
@@ -124,16 +130,16 @@ def info() -> dict[str, Any]:
     else:
         mode = _protocol()
         scope = (
-            "MP-SPDZ " + mode + " 小规模参数化 F-count；按 GS 桶结构计数；只公开门限比较位"
+            "MP-SPDZ emulate 单进程验证官方 F-count-SPDZ 变长桶/index 结构；不含网络；只公开门限比较位"
             if mode == "emulate" else
-            "MP-SPDZ semi2k 两方在线 F-count；小规模参数化电路；只公开门限比较位"
+            "MP-SPDZ semi2k 两方在线执行官方 F-count-SPDZ 变长桶/index 结构；只公开门限比较位"
         )
     hint = ""
     if not ready:
         if not os.path.isfile(runner):
             hint = "未找到 F-count 运行器；请确认 demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py。"
         elif not custom and not os.path.isfile(mpc):
-            hint = "未找到参数化电路 F-count-param.mpc.in。"
+            hint = "未找到官方电路 F-count-SPDZ.mpc。"
         else:
             hint = (
                 "MP-SPDZ 未就绪：设置 PAPER_MP_SPDZ_DIR，并在该目录构建 "
@@ -150,7 +156,7 @@ def info() -> dict[str, Any]:
         "protocol": "MP-SPDZ F-count (two-party)",
         "paper_s": 1.62,
         "hint": hint,
-        "commit": "official F-count-SPDZ.mpc logic, corrected and parameterised",
+        "commit": "official F-count-SPDZ.mpc structure + runtime bucket-length adapter",
     }
 
 
@@ -194,6 +200,7 @@ def run(n: int | None = None, rounds: int | None = None, target: int | None = No
     if max_set_value is not None:
         cmd.extend(["--max-set", str(max_set_value)])
     if not _runner_is_custom():
+        cmd.extend(["--circuit", "official"])
         cmd.extend(["--timeout", str(max(10.0, _timeout_s() - 5.0))])
     if len(paths) >= 2:
         cmd.extend(["--input-a", paths[0], "--input-b", paths[1]])

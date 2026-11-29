@@ -1,0 +1,18 @@
+{
+  "id": "05_scale_8000",
+  "scenario": "ad",
+  "files": {
+    "A": "05_scale_8000/A.txt",
+    "B": "05_scale_8000/B.txt",
+    "C": "05_scale_8000/C.txt"
+  },
+  "size_a": 8000,
+  "size_b": 8000,
+  "size_c": 6000,
+  "intersection": 2400,
+  "threshold_pass": 2000,
+  "threshold_reject": 2500,
+  "capacity_n_log": 13,
+  "capacity_n": 8192,
+  "purpose": "压测组，约 3-4 分钟，不建议现场演示"
+}

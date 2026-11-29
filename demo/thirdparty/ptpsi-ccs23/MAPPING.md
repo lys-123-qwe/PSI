@@ -20,7 +20,7 @@ PSI 命令行程序，也不输出交集大小或门限判定。
 | `FalsePositiveTest.cpp` | 假阳性率 | `N=2^18, Round=5000` |
 | `gs.cpp` | GS 阶段（GF(2^m) 多项式求值 + 索引对齐） | `N=2^22, Round=8000` |
 | `gs_hashtable.cpp` | GS + 哈希表 | 同上 |
-| `F-count-SPDZ.mpc` | 多方计数（MP-SPDZ 的 `.mpc`） | `P1_count=6540, Round=3881` |
+| `F-count-SPDZ.mpc` | 多方计数（MP-SPDZ 的 `.mpc`）；Demo 用 `fcount/F-count-SPDZ.runtime.mpc.in` 补 `P2_count` 和每轮桶长度后运行 | `P1_count=6540, Round=3881` |
 
 ## 依赖（缺一个就编不过）
 

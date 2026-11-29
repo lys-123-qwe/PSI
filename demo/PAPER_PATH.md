@@ -3,7 +3,7 @@
 > 目标：回答老师“百万级到底能不能跑完整协议”。
 > 结论先说：**当前 Demo 不能把 2^20 / 7.36s 说成本机完整协议成绩。**
 > 现有 Qin-3 是三方多项式 TPSI，2^12 已 183MB 通信；官方 pTPSI 仓库只提供
-> GS 和 F-count 原型；F-count 已接小规模参数化电路与外部 runner，仍缺 2^20 优化管线和最后的 PSI 阶段。
+> GS 和 F-count 原型；F-count 已接官方变长桶/index 适配电路，LYS 上 `semi2k` 真两方小规模实测通过，仍缺 2^20 优化管线和最后的 PSI 阶段。
 > 完整 2^20 必须单独做一条 2-party 流水线，预计 1–2 周。
 
 ## 1. 论文口径拆解
@@ -14,7 +14,7 @@
 | 阶段 | 论文在线耗时 | 代码现状 | 本机现状 |
 |---|---:|---|---|
 | GS 集合大小测试 | 3.52s（Table 7.4） | 官方 `gs.cpp` 可编译 | `gs20` 实测约 2.3s（2.32–2.44s） |
-| F∩-count（MP-SPDZ） | 1.62s（Table 7.5） | 参数化 `F-count-param.mpc.in` + `run_fcount.py` | 小规模电路可实测；2^20 优化管线需外部 runner |
+| F∩-count（MP-SPDZ） | 1.62s（Table 7.5） | 官方 `F-count-SPDZ.mpc` + `F-count-SPDZ.runtime.mpc.in` + `run_fcount.py` | 小规模 `semi2k` 两方可实测；2^20 优化管线需外部 runner |
 | pSize-Test 小计 | 7.02s（Table 7.6） | GS + F-count + 胶水 | 未打通 |
 | 最终 PSI | 约 0.34s（7.36 - 7.02） | 官方仓库没有；已接 BlazingFastPSI 两方精确 PSI | 可实测交集基数 |
 | 完整 pTPSI | 7.36s | 缺 2^20 F-count 优化管线与完整胶水 | 不能宣称 |
@@ -32,7 +32,7 @@
   └─ POST /api/paper-path/run      # 跑指定阶段，返回真实耗时
         └─ demo/server/paper_path.py
               ├─ GS stage        : official gs.cpp / gs20
-              ├─ F-count stage   : MP-SPDZ fcount/F-count-param.mpc.in
+              ├─ F-count stage   : MP-SPDZ official F-count-SPDZ.mpc + variable-bucket adapter
               └─ PSI stage       : 2-party OPRF PSI（论文 [16] 或兼容实现）
 ```
 
@@ -103,27 +103,28 @@
 - 页面不出现“完整 7.36s 已复现”这类文案；
 - 无二进制时返回 `unavailable` 和安装提示，不 500。
 
-### S2：GS → F-count 胶水（已接小规模，2^20 待优化管线）
+### S2：GS → F-count 胶水（已接官方变长桶结构，2^20 待优化管线）
 
 已落地：
-- `demo/thirdparty/ptpsi-ccs23/fcount/F-count-param.mpc.in`：修正官方 mpc 的空
-  `P1_indexarr`、重复 `P1_count`、未定义 `P2_count`，把 `ROUNDS / MAX_SET / TARGET`
-  参数化；
+- 官方 `F-count-SPDZ.mpc` 原文件保留；`fcount/F-count-SPDZ.runtime.mpc.in` 按它的
+  `P1_data / P2_data / P1_indexarr / P2_indexarr / count / compare` 结构生成变长桶电路，
+  补上官方原型缺失的 `P2_count` 和每轮 index 长度；
 - `run_fcount.py`：把两份元素文件按 GS 桶结构分桶，生成 MP-SPDZ 输入，编译并运行
   `emulate.x` 或 `semi2k-party.x`，输出 `count/target/compare`；
-- 电路统一用 `compile.py -R 128` 编译：环上比较需要比 64 位数据多一位，
-  而 `emulate.x` 默认只支持 64/128/256… 的环，所以选 128；
+- 电路统一用 `compile.py -R 128` 编译；演示元素映射到 63 位域值，运行适配器
+  使用 `program.bit_length = 64`，保证 `emulate.x` 的 128 位环上比较可用；
 - `demo/server/paper_fcount.py`：HTTP 层包装、超时、JSON 校验、失败语义；
 - `POST /api/paper-path/run {"stage":"fcount"}`：页面“跑 F-count”按钮；
 - `PAPER_FCOUNT_RUNNER`：外部优化管线接口，返回同样的 JSON 字段即可接入 2^20。
 
 边界：
-- 内置电路是 `ROUNDS × MAX_SET²` 的朴素比较，适合 12–64 轮的小规模验证，
+- 内置电路按 GS 桶的真实长度做桶内两两比较，适合小规模验证；
   不是论文 2^20 的优化实现；
 - `emulate.x` 是单进程明文模拟，只有 P0；运行器会把两方桶合并写入
   `Input-P0-0`，所以它只证明电路/计数正确，不证明隐私或网络性能；
 - `PAPER_FCOUNT_PROTOCOL=semi2k` 才跑真实两方进程，分别写 `Input-P0-0` /
-  `Input-P1-0`，首次运行需要 `Scripts/setup-ssl.sh 2` 生成证书；
+  `Input-P1-0`，首次运行需要 `Scripts/setup-ssl.sh 2` 生成证书；LYS 已编译
+  `semi2k-party.x`，新机器没有该二进制时会明确退回 `emulate`；
 - 页面只在小规模/外部 runner 真正返回 JSON 后标 `已实测`，论文 1.62s 始终是参考值。
 
 验收：
@@ -183,7 +184,7 @@ POST /api/paper-path/run
 
 - “三方 Qin-3 真实协议已经能现场跑，2^12 约 2.3s 协议时间；真实文件走 `/real3`。”
 - “2^20 的 GS 阶段已经用官方 `gs.cpp` 跑通，本机约 2.3s；论文 GS 是 3.52s。”
-- “F-count 阶段已经用 MP-SPDZ 小规模参数化电路跑通；2^20 的优化 F-count 还需要服务器管线/外部 runner，不能把 1.62s 当成本机成绩。”
+- “F-count 阶段已经用 MP-SPDZ 的官方 `F-count-SPDZ.mpc` 结构跑通，服务器上是真两方 `semi2k`；2^20 的优化 F-count 还需要服务器管线/外部 runner，不能把 1.62s 当成本机成绩。”
 - “我们不会把 GS 2.3s 或 Qin-3 2^12 的成绩说成 7.36s；页面上论文口径和本机实测分开。”
 
 ## 5. 风险与依赖

@@ -36,7 +36,12 @@ sources/          myPSI-Qin-3 与 libOTe 源码/依赖副本
 | `demo/server/paper.py` | 官方 CCS'23 `gs.cpp` 的 2^20 GS 基准 |
 | `demo/server/paper_path.py` | GS / F-count / PSI 完整路径状态 |
 | `demo/server/paper_fcount.py` | MP-SPDZ F-count 阶段：状态、超时、JSON 校验 |
-| `demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py` | 生成 GS 风格桶、编译并运行参数化 F-count 电路 |
+| `demo/server/ptpsi.py` | 两方 pTPSI 的 GS 概率大小测试（hash 引擎） |
+| `demo/server/ptpsi_fcount.py` | MPC 引擎：调用官方 `F-count-SPDZ.mpc` 的变长桶适配电路，支持 `emulate/semi2k` |
+| `demo/thirdparty/ptpsi-ccs23/F-count-SPDZ.mpc` | CCS'23 官方 F-count 原型，保持原文件不变 |
+| `demo/thirdparty/ptpsi-ccs23/fcount/F-count-SPDZ.runtime.mpc.in` | 官方 F-count 的运行时代码生成模板：补 `P2_count` 和每轮桶长度 |
+| `demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py` | 生成 GS 风格桶、编译并运行官方 F-count 结构 |
+| `demo/web/psi2p.html` / `demo/web/psi2p.js` | 两方 `/real` 页：GS 引擎、MPC 执行方式、通过/`⊥` 结果 |
 | `demo/web/real.html` | 三方真实文件模式 `/real3` |
 | `demo/web/node.html` | 参与方节点上传页 `/node`，只上传自己的集合并返回 `staged_id` |
 | `demo/server/node_agent.py` | 单角色节点代理：暂存本角色哈希、启动本角色 C++ 进程、回报状态 |

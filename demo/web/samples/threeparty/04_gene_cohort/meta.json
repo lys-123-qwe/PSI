@@ -1,0 +1,18 @@
+{
+  "id": "04_gene_cohort",
+  "scenario": "gene",
+  "files": {
+    "A": "04_gene_cohort/A.txt",
+    "B": "04_gene_cohort/B.txt",
+    "C": "04_gene_cohort/C.txt"
+  },
+  "size_a": 800,
+  "size_b": 800,
+  "size_c": 600,
+  "intersection": 200,
+  "threshold_pass": 180,
+  "threshold_reject": 260,
+  "capacity_n_log": 10,
+  "capacity_n": 1024,
+  "purpose": "基因位点比对，约 5 秒"
+}

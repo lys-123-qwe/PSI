@@ -98,24 +98,52 @@ curl -s -X POST http://127.0.0.1:8787/api/paper-path/run \
 
 ## 4.1 部署 MP-SPDZ F-count
 
-内置电路是**小规模参数化验证**，不是论文 2^20 的优化实现。先把 MP-SPDZ
-的编译器和模拟器构建出来：
+`/real` 的 MPC 引擎现在直接用官方 `F-count-SPDZ.mpc`：
+
+- 官方文件保持原样：`demo/thirdparty/ptpsi-ccs23/F-count-SPDZ.mpc`；
+- 适配层 `fcount/F-count-SPDZ.runtime.mpc.in` 只补官方原型缺的
+  `P2_count`、每轮桶长度和 `sint` 计数，不改隐私边界；
+- 运行器按官方的变长桶 / index 结构生成输入，桶宽度超限直接报错，
+  不再静默截断。
+
+内置电路仍是**小规模参数化验证**，不是论文 2^20 的优化实现。先构建
+MP-SPDZ 的编译器与两种执行后端：
 
 ```bash
 export PAPER_MP_SPDZ_DIR="$HOME/TPSST/MP-SPDZ"
 bash demo/scripts/build_mp_spdz_fcount.sh
 # 或手动：
-make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) compile.py emulate.x
+make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) compile.py emulate.x semi2k-party.x
 ```
 
-启动服务时加上：
+启动服务：
 
 ```bash
 export PAPER_MP_SPDZ_DIR="$HOME/TPSST/MP-SPDZ"
-export PAPER_FCOUNT_PROTOCOL=emulate   # 真实两方进程改成 semi2k
 export PAPER_FCOUNT_TIMEOUT=300
+# 可选：固定协议。不设置时按 auto 处理：有 semi2k 用 semi2k，否则退回 emulate
+# export PAPER_FCOUNT_PROTOCOL=semi2k
 python3 demo/server/app.py --host 0.0.0.0 --port 8787
 ```
+
+`GET /api/psi2p/config` 会返回 `mpc.semi2k`、`mpc.emulate`、
+`mpc.official_circuit_present` 和 `mpc.protocol_default`；`/real` 页面据此
+启用“MPC 执行方式”下拉（`auto / semi2k / emulate`），不可用的协议会自动禁用。
+
+`semi2k` 首次运行前生成两方证书：
+
+```bash
+bash "$PAPER_MP_SPDZ_DIR/Scripts/setup-ssl.sh" 2
+```
+
+### 跨发行版搬运现成 MP-SPDZ
+
+MP-SPDZ 二进制带的是编译机的绝对 RUNPATH，直接拷贝到另一台机器会报
+`libSPDZ.so: cannot open shared object file`。本仓库的运行器会把
+`<MP-SPDZ>/local/lib:<MP-SPDZ>` 前置到 `LD_LIBRARY_PATH`，所以只要把整棵
+目录搬过去即可；如果目标机缺 18.04 的系统库，把
+`libssl.so.1.1`、`libcrypto.so.1.1`、`libboost_system.so.1.65.1` 一并放进
+`local/lib`（new1 就是这样从 LYS 复用的，不需要重新编译）。
 
 先跑样例（12 个桶、每个桶最多 8 个元素、共同命中 12 轮）：
 
@@ -125,23 +153,22 @@ curl -s -X POST http://127.0.0.1:8787/api/paper-path/run \
   -d '{"stage":"fcount","rounds":12,"max_set":8,"target":10}'
 ```
 
-期望：`count=12`、`target=10`、`compare=true`、`matches_expected=true`。
-把 `target` 改成 `13` 应为 `compare=false`。
+期望：`compare=true`、`expected_count=12`、`count=null`。官方电路只
+`reveal` 门限比较位，不公开 count；本地明文预期请用
+`run_fcount.py --dry-run`。把 `target` 改成 `13` 应为 `compare=false`。
 
-真实两方在线计时（需要 `semi2k-party.x`）：
+两种执行模式：
 
-```bash
-make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) semi2k-party.x
-bash "$PAPER_MP_SPDZ_DIR/Scripts/setup-ssl.sh" 2   # 首次运行生成 P0/P1 证书
-export PAPER_FCOUNT_PROTOCOL=semi2k
+- `emulate.x` 是单进程、只有 P0，运行器把两方桶合并到 `Input-P0-0`，
+  只验证电路与计数，不含网络/隐私开销；
+- `semi2k` 启动两个进程，分别读取 `Input-P0-0` 和 `Input-P1-0`，才是真两方
+  在线执行（含 live preprocessing）。
+
+`/real` 页面请求 `/api/psi2p/run` 时用这两个字段选择引擎：
+
+```json
+{"gs_gate": true, "gs_engine": "mpc", "gs_protocol": "auto", "gs_rounds": 200}
 ```
-
-两种模式的输入不同，不要混：
-
-- `emulate.x` 是单进程、只有 P0，运行器把两方桶合并到 `Input-P0-0`，只验证
-  电路与计数，不含网络/隐私开销；
-- `semi2k` 启动两个进程，分别读取 `Input-P0-0` 和 `Input-P1-0`，才是两方在线
-  执行；内置电路仍编译为 `-R 128`。
 
 如果你已经有服务器上的 2^20 优化管线，不需要改代码，把
 `PAPER_FCOUNT_RUNNER` 指向它，并让它输出同样的 JSON 字段：
@@ -154,8 +181,8 @@ export PAPER_FCOUNT_RUNNER=/path/to/optimized_fcount_runner.py
 
 - `emulate.x` 只证明电路正确，不含网络；它把两方输入合并给 P0；
 - `semi2k` 才是两方进程，但仍是小规模电路，且需要 SSL 证书；
-- 内置电路只 `reveal()` 门限比较位，不公开交集计数（与官方
-  `F-count-SPDZ.mpc` 一致）；页面上的“明文预期”只是本地讲解值。
+- 电路只 `reveal()` 门限比较位，不公开交集计数（与官方
+  `F-count-SPDZ.mpc` 一致）；页面上的“明文预期”只是本地讲解值；
 - 论文 `1.62s` 是优化管线的参考值，不是本机小规模成绩。
 
 ## 5. Windows 本地服务 + Linux 远程后端

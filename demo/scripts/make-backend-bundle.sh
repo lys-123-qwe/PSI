@@ -47,6 +47,8 @@ tar -C "$DEMO_DIR" \
   --exclude='./*.log' \
   --exclude='./server.pid' \
   --exclude='./*.pid' \
+  --exclude='*.bak' \
+  --exclude='*.bak-*' \
   --exclude='__pycache__' \
   --exclude='*.pyc' \
   --exclude='*.pyo' \

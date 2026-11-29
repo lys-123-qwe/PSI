@@ -37,7 +37,8 @@
       padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(2, 9, 16, 0.5);
       color: var(--muted); font: 11px/1.7 "Cascadia Code", Consolas, monospace; }
     .staged-box { margin-top: 16px; padding: 14px; border-radius: 12px; border: 1px dashed rgba(56, 225, 208, 0.45); background: rgba(56, 225, 208, 0.06); }
-    .staged-box code { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 9px; background: rgba(2, 9, 16, 0.72); color: var(--cyan); font-size: 15px; word-break: break-all; }
+    .staged-box code { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 9px; background: rgba(2, 9, 16, 0.72); color: var(--cyan); font-size: 15px; word-break: break-all; cursor: text; user-select: all; -webkit-user-select: all; }
+        .staged-box code:hover { background: rgba(2, 9, 16, 0.9); outline: 1px solid rgba(56, 225, 208, 0.35); }
     .fact-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
     .fact-list li { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.5); color: var(--muted); font-size: 12px; line-height: 1.7; }
     .fact-list b { color: var(--text); }
@@ -111,7 +112,7 @@
           </ul>
           <div class="staged-box hidden" id="stagedBox">
             <b>把下面的 stage_id 交给调度台</b>
-            <code id="stagedId">—</code>
+            <code id="stagedId" title="点击全选，Ctrl+C 复制">—</code>
             <div class="node-actions">
               <button class="primary" id="copyBtn" type="button">复制 stage_id</button>
               <button class="ghost" id="discardBtn" type="button">销毁暂存</button>

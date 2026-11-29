@@ -18,7 +18,7 @@
 | `demo/server/distributed.py` | “各方自传”模式下控制台只保存 `staged_id`，不接收集合 |
 | `demo/server/node_agent.py` | 暂存目录 0700、文件 0600，按 TTL 清理；运行目录在结束后 1 小时内清理 |
 | `demo/server/orchestrator.py` | 真实文件模式下未达门限时 `reference_intersection` / `actual_intersection` / `intersection_hashes` 均不回传 |
-| `demo/thirdparty/ptpsi-ccs23/fcount/F-count-param.mpc.in` | 与官方电路一致：只公开 `COMPARE`，不再 `reveal()` 交集计数 |
+| `demo/thirdparty/ptpsi-ccs23/fcount/F-count-SPDZ.runtime.mpc.in` | 按官方变长桶/index 结构生成；只公开 `COMPARE`，不 `reveal()` 交集计数 |
 | `demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py` | 明文 `expected_count` 仅作本地校验/讲解，标记 `count_revealed=false` |
 
 ## 明确未做的部分（汇报时要讲）

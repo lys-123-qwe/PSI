@@ -62,7 +62,13 @@ if [[ -z "${PAPER_MP_SPDZ_DIR:-}" ]]; then
   done
 fi
 if [[ -n "${PAPER_MP_SPDZ_DIR:-}" ]]; then
-  export PAPER_FCOUNT_PROTOCOL="${PAPER_FCOUNT_PROTOCOL:-emulate}"
+  if [[ -z "${PAPER_FCOUNT_PROTOCOL:-}" ]]; then
+    if [[ -f "$PAPER_MP_SPDZ_DIR/semi2k-party.x" ]]; then
+      export PAPER_FCOUNT_PROTOCOL="semi2k"
+    else
+      export PAPER_FCOUNT_PROTOCOL="emulate"
+    fi
+  fi
   export PAPER_FCOUNT_TIMEOUT="${PAPER_FCOUNT_TIMEOUT:-300}"
 fi
 

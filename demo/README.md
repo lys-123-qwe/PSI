@@ -410,20 +410,41 @@ GET  /api/bench       # 读 data/bench.json（本机实测）
 - Windows 本地服务配置了 `PSI_REMOTE` 时，这些请求会自动转发到 Linux 服务器；只想验证本机路径时设置 `PSI_REMOTE_DISABLE=1`。
   本机若已有 GS/PSI 二进制，则优先本机运行，不再转发。
 
-页面会把三个阶段分开标注：`GS`（可实测）、`F∩-count`（MP-SPDZ 小规模参数化电路，或外部优化 runner）、`PSI`（两方精确 PSI 在线阶段，可实测交集基数）。只有三阶段都 `measured` 才可能出现 `local_total_s`；否则显示“未打通”，不会把 2.3s 和 1.6s 相加冒充 7.36s。详细接入步骤见 `demo/PAPER_PATH.md`。
+页面会把三个阶段分开标注：`GS`（可实测）、`F∩-count`（官方 `F-count-SPDZ.mpc` 的变长桶/index 适配电路，或外部优化 runner）、`PSI`（两方精确 PSI 在线阶段，可实测交集基数）。只有三阶段都 `measured` 才可能出现 `local_total_s`；否则显示“未打通”，不会把 2.3s 和 1.6s 相加冒充 7.36s。详细接入步骤见 `demo/PAPER_PATH.md`。
+
+### 门限 k 怎么读（GS 的保证区与模糊区）
+
+`/real` 里的 `k` 是论文里的 `T`，不是“交集必须 ≥ k 才通过”的硬阈值。按 CCS'23
+Theorem 2.6：
+
+- 选 `ℓ` 使 `2^(ℓ-2) ≤ k ≤ 2^(ℓ-1)`，`p = k · 2^-ℓ ∈ [1/4, 1/2]`；
+- 重复 `R` 轮，`τ = floor(R · 5p/8)`，命中数 `> τ` 才通过；
+- 保证只有两端：`|A∩B| ≥ k` 时高概率通过（误拒 ≤ `e^{-pR/96}`），
+  `|A∩B| ≤ k/2` 时高概率只回 `⊥`（误接受 ≤ `e^{-pR/72}`）。
+
+所以 `k/2 < |A∩B| < k` 是**论文允许的模糊区**，通过或 `⊥` 都符合协议。
+交集 50 时，`k=70`（区间 35–70）和 `k=75`（区间 37–75）都落在模糊区，
+两次运行又各自重新采样挑战、重新上传数据，结果翻转是正常的；想看稳定结果，
+取 `k ≤ 交集/2`（稳定通过）或 `k ≥ 2×交集`（稳定拒绝）。
+
+页面上填 `k` 后会实时显示 `ℓ / p / τ`、保证区间、当前轮数下的误判上界和
+建议轮数；`GS 重复轮数` 留空时 hash 引擎默认 2000 轮、MPC 默认 200 轮
+（MPC 200 轮只验证隐私链路，严格门限请填 800 轮以上）。
 
 ### MP-SPDZ F-count 实测
 
-内置电路在 `demo/thirdparty/ptpsi-ccs23/fcount/`：修正官方 `F-count-SPDZ.mpc`
-的空索引和硬编码，把 `ROUNDS / MAX_SET / TARGET` 参数化。它按 GS 桶结构
-计数，适合 12–64 轮的小规模验证，**不是论文 2^20 的优化实现**。
+内置电路在 `demo/thirdparty/ptpsi-ccs23/fcount/`。官方原文件
+`F-count-SPDZ.mpc` 保留不变；`F-count-SPDZ.runtime.mpc.in` 按它真实的
+“P1/P2 私有数组 + 每轮 index 长度 + 桶内求交 + 只公开门限比较位”结构生成
+运行时代码，只补上官方原型缺失的 `P2_count` 和每轮桶长度。它适合小规模验证，
+**不是论文 2^20 的优化实现**。
 
 ```bash
 export PAPER_MP_SPDZ_DIR="$HOME/TPSST/MP-SPDZ"
 bash demo/scripts/build_mp_spdz_fcount.sh
 # 或手动：
 make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) compile.py emulate.x
-export PAPER_FCOUNT_PROTOCOL=emulate   # 真实两方进程改成 semi2k
+export PAPER_FCOUNT_PROTOCOL=semi2k   # 服务器没有 semi2k 时才用 emulate
 ```
 
 电路用 `-R 128` 编译。`emulate.x` 是单进程明文模拟，运行器会把两方桶合并到
@@ -435,10 +456,25 @@ bash "$PAPER_MP_SPDZ_DIR/Scripts/setup-ssl.sh" 2
 export PAPER_FCOUNT_PROTOCOL=semi2k
 ```
 
+LYS（Ubuntu 18.04）和 new1（Ubuntu 22.04）都已编译/部署好
+`semi2k-party.x`，两台互为对方的 alice/bob 时谁当主控都能跑真两方 MPC。
+`/real` 的“MPC 执行方式”默认选 `auto` 时会自动使用 `semi2k`；如果换到没有
+该二进制的机器，会自动退回 `emulate`，页面的 `scope` 会明确写“单进程、不含
+网络”，不会把 emulate 冒充成两方 MPC。
+
+跨发行版搬运 MP-SPDZ 时注意：二进制里带的是编译机的绝对 RUNPATH，运行器
+（`run_fcount.py`）会把 `<MP-SPDZ>/local/lib:<MP-SPDZ>` 前置到
+`LD_LIBRARY_PATH`。18.04 的 `libssl.so.1.1` / `libboost_system.so.1.65.1`
+已随目录放到 `local/lib`，22.04 上无需重编译即可运行。
+
+100×100、200 轮样例实测：`k=40` 通过并返回交集 50，`k=100` 只返回 `⊥`；
+`semi2k` 的 F-count 约 0.9–1.7s（含电路编译/启动，不含 GS 网络请求）。
+
 页面按钮“跑 F-count”调用
 `POST /api/paper-path/run {"stage":"fcount"}`。样例预期
-`count=12`、`target=10`、`compare=true`；失败停在 `failed`，不会回退到
-论文 `1.62s`。如果服务器已有 2^20 优化管线，把 `PAPER_FCOUNT_RUNNER`
+`expected_count=12`、`target=10`、`compare=true`、`count=null`（官方电路
+只公开门限比较位，不公开 count）；失败停在 `failed`，不会回退到论文
+`1.62s`。如果服务器已有 2^20 优化管线，把 `PAPER_FCOUNT_RUNNER`
 指向它即可，不需要改页面或协议。
 
 ### 两方精确 PSI 实测（BlazingFastPSI）

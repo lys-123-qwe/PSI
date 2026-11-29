@@ -53,6 +53,81 @@
     state.config = await response.json();
     $("port").value = state.config.port || 19100;
     $("threads").value = state.config.threads || 8;
+    renderMpcCapabilities();
+    syncGSEngine();
+  }
+
+  function renderMpcCapabilities() {
+    const caps = (state.config && state.config.mpc) || {};
+    const select = $("gsProtocol");
+    const hint = $("mpcCapability");
+    const semi = select.querySelector('option[value="semi2k"]');
+    const emulate = select.querySelector('option[value="emulate"]');
+    const mpcOption = $("gsEngine").querySelector('option[value="mpc"]');
+    if (semi) semi.disabled = !caps.semi2k;
+    if (emulate) emulate.disabled = !caps.emulate;
+    if (mpcOption) mpcOption.disabled = !caps.available;
+    if (!caps.available) {
+      hint.className = "check bad";
+      hint.textContent = caps.error || "MP-SPDZ 不可用：服务器上既没有 emulate.x，也没有 semi2k-party.x。";
+      return;
+    }
+    hint.className = "check " + (caps.semi2k ? "ok" : "warn");
+    hint.textContent = caps.semi2k
+      ? `semi2k 已就绪（${caps.mp_spdz}）：可选真两方；F-count 使用官方 F-count-SPDZ.mpc 的变长桶结构。`
+      : `只有 emulate.x（${caps.mp_spdz}）：当前只能单进程验证电路，不含网络；编译 semi2k-party.x 后可切换真两方。`;
+  }
+
+  function syncGSEngine() {
+    const mpc = $("gsEngine").value === "mpc";
+    $("gsProtocolField").classList.toggle("hidden", !mpc);
+    refreshGsPlan();
+  }
+
+  let planTimer = null;
+
+  function schedulePlan() {
+    clearTimeout(planTimer);
+    planTimer = setTimeout(refreshGsPlan, 250);
+  }
+
+  async function refreshGsPlan() {
+    const box = $("thresholdCheck");
+    const raw = $("threshold").value.trim();
+    if (!/^\d+$/.test(raw) || Number(raw) < 1) {
+      box.className = "check";
+      box.textContent = "填写 k 后这里显示 ℓ、p、τ 和“保证通过 / 保证拒绝 / 模糊区”。";
+      $("gsRoundsCheck").className = "check";
+      $("gsRoundsCheck").textContent = "轮数只影响统计置信度，不改变门限 k 的含义。";
+      return;
+    }
+    const engine = ($("gsEngine") && $("gsEngine").value) || "hash";
+    const roundsRaw = $("gsRounds").value.trim();
+    const query = new URLSearchParams({ k: raw, engine });
+    if (/^\d+$/.test(roundsRaw)) query.set("rounds", roundsRaw);
+    try {
+      const response = await fetch("/api/psi2p/params?" + query.toString(), { cache: "no-store" });
+      const plan = await response.json();
+      if (!response.ok) throw new Error(plan.error || `HTTP ${response.status}`);
+      const bands = plan.bands || {};
+      const conf = plan.confidence || {};
+      const pct = (value) => `${(Number(value) * 100).toFixed(1)}%`;
+      const strict = Number(conf.false_accept_max) <= 0.05 && Number(conf.false_reject_max) <= 0.10;
+      box.className = "check " + (strict ? "ok" : "warn");
+      box.innerHTML =
+        `ℓ=${plan.ell} · p=${plan.p} · τ=${plan.tau}/${plan.rounds}` +
+        `<br />保证：交集 ≥ <b>${bands.accept_at_least}</b> 时高概率通过；交集 ≤ <b>${bands.reject_at_most}</b> 时高概率只回 ⊥。` +
+        `<br /><span style="color:#e0a800">${bands.reject_at_most} &lt; 交集 &lt; ${bands.accept_at_least} 是论文的模糊区，通过或 ⊥ 都正常。</span>` +
+        `<br />${plan.rounds} 轮时误拒上界 ≤ ${pct(conf.false_reject_max)}，误接受上界 ≤ ${pct(conf.false_accept_max)}。` +
+        `<br /><span style="color:var(--muted,#8b9bb4)">演示建议：k 取实际交集的 1/2 以下（稳定通过）或 2 倍以上（稳定拒绝），不要贴在交集附近。</span>`;
+      $("gsRoundsCheck").className = "check " + (strict ? "ok" : "warn");
+      $("gsRoundsCheck").textContent = strict
+        ? `当前 ${plan.rounds} 轮：置信够用。`
+        : `当前 ${plan.rounds} 轮偏少，严格演示建议 ${plan.rounds_recommended} 轮。`;
+    } catch (error) {
+      box.className = "check bad";
+      box.textContent = "读取 GS 参数失败：" + error.message;
+    }
   }
 
   async function refreshNodes() {
@@ -157,6 +232,20 @@
       banner("端口必须在 1..65535。", "bad");
       return;
     }
+    const gsGate = Boolean($("gsGate") && $("gsGate").checked);
+    const thresholdRaw = $("threshold").value.trim();
+    let threshold = null;
+    if (gsGate && !thresholdRaw) {
+      banner("pTPSI 需要先填门限 k：GS 用它推导 ℓ、p 和接受阈值 τ。", "bad");
+      return;
+    }
+    if (thresholdRaw) {
+      if (!/^\d+$/.test(thresholdRaw) || Number(thresholdRaw) < 1) {
+        banner("门限 k 必须是正整数；留空表示不启用门限。", "bad");
+        return;
+      }
+      threshold = Number(thresholdRaw);
+    }
     state.busy = true;
     updateRunBtn();
     $("resultPanel").classList.add("hidden");
@@ -173,6 +262,11 @@
           transport: $("transport").value,
           port,
           threads,
+          threshold,
+          gs_gate: gsGate,
+          gs_engine: ($("gsEngine") && $("gsEngine").value) || "hash",
+          gs_protocol: ($("gsProtocol") && $("gsProtocol").value) || "auto",
+          gs_rounds: /^\d+$/.test($("gsRounds").value.trim()) ? Number($("gsRounds").value.trim()) : undefined,
         }),
       });
       const data = await response.json();
@@ -195,13 +289,38 @@
 
   function renderResult(data) {
     $("resultPanel").classList.remove("hidden");
-    $("resultBig").textContent = data.ok ? Number(data.intersection).toLocaleString() : "—";
+    const gs = data.gs || null;
+    const gsRejected = Boolean(gs && !gs.accept);
+    const rejected = Boolean(data.ok && data.decision === "reject");
+    const hasThreshold = data.threshold != null;
+    $("resultBig").textContent = data.ok
+      ? (rejected ? "⊥" : Number(data.intersection).toLocaleString())
+      : "—";
+    $("resultBig").classList.toggle("reject", rejected);
+    $("resultCaption").textContent = gsRejected
+      ? "GS 概率大小测试未通过，未启动 PSI，只输出 ⊥"
+      : (rejected ? "交集未达到门限 k，按协议只输出 ⊥"
+        : (hasThreshold ? "交集基数（GS 概率测试已通过）" : "共同元素个数（交集基数）"));
     const cleanup = data.cleanup || {};
     $("resultSub").textContent = data.ok
-      ? `Alice ${Number(data.input_a).toLocaleString()} 条 · Bob ${Number(data.input_b).toLocaleString()} 条 · 精确 PSI（无门限）`
+      ? (gsRejected
+          ? `GS ${gs.hits == null ? `MPC 比较位 0（τ=${gs.tau}，ℓ=${gs.ell}）` : `命中 ${gs.hits}/${gs.rounds}（τ=${gs.tau}，ℓ=${gs.ell}，p=${gs.p}）`} · 未通过概率门限${gs.bands ? `（k=${data.threshold}：交集 ≤ ${gs.bands.reject_at_most} 或落在 ${gs.bands.reject_at_most}–${gs.bands.accept_at_least} 模糊区）` : ""}，PSI 未启动`
+          : (rejected
+            ? `Alice ${Number(data.input_a).toLocaleString()} 条 · Bob ${Number(data.input_b).toLocaleString()} 条 · 交集 < k=${Number(data.threshold).toLocaleString()}，未达到门限，不返回基数`
+            : `Alice ${Number(data.input_a).toLocaleString()} 条 · Bob ${Number(data.input_b).toLocaleString()} 条 · ${gs ? `GS ${gs.hits == null ? `MPC 比较位 1` : `${gs.hits}/${gs.rounds} 通过`}（τ=${gs.tau}），` : ""}${hasThreshold ? `交集 ≥ k=${Number(data.threshold).toLocaleString()}` : "精确 PSI"}`))
       : (data.error || "运行失败");
     const cells = [
       ["协议", data.protocol || "BlazingFastPSI"],
+      ["门限 k", hasThreshold ? Number(data.threshold).toLocaleString() : "未启用"],
+      ["判定", rejected ? "⊥ 未达到" : (gs ? "GS 通过 → PSI" : (hasThreshold ? "≥ k 通过" : "直接返回基数"))],
+      ...(gs ? [
+        ["GS 参数", `ℓ=${gs.ell} · p=${gs.p} · τ=${gs.tau}/${gs.rounds}`],
+        ...(gs.bands ? [["GS 保证区间", `f≥${gs.bands.accept_at_least} 通过 · f≤${gs.bands.reject_at_most} ⊥ · 中间模糊`]] : []),
+        ...(gs.confidence ? [["GS 误判上界", `误拒 ≤ ${(Number(gs.confidence.false_reject_max) * 100).toFixed(1)}% · 误接受 ≤ ${(Number(gs.confidence.false_accept_max) * 100).toFixed(1)}%`]] : []),
+        ["GS 命中", gs.hits == null ? `MPC 只回比较位 · τ=${gs.tau}` : `${gs.hits}/${gs.rounds} · 估计交集 ${gs.estimated_intersection}`],
+        ["GS 引擎", gs.engine === "mp-spdz-fcount" ? gs.protocol : "SHA-256 过滤比对"],
+        ...(gs.circuit ? [["F-count 电路", `${gs.circuit} · ${gs.variable_buckets ? "变长桶/index" : "固定宽度"}`]] : []),
+      ] : []),
       ["传输", data.transport === "relay" ? "盲中继" : "P2P 直连"],
       ["调度台总耗时", `${Number(data.elapsed_s || 0).toFixed(2)}s`],
       ["Alice 节点", `${stateText(data.alice && data.alice.state)} · ${data.alice && data.alice.elapsed_s != null ? Number(data.alice.elapsed_s).toFixed(2) + "s" : "—"}`],
@@ -267,21 +386,60 @@
     const data = state.result;
     if (!data) return "还没有运行结果。";
     return [
-      "两方隐私求交（BlazingFastPSI，精确 PSI）",
-      `结果：交集基数 ${data.intersection}（Alice ${data.input_a} 条，Bob ${data.input_b} 条）`,
+      "两方 pTPSI（GS 概率大小测试 + BlazingFastPSI）",
+      data.decision === "reject"
+        ? `结果：⊥（${data.gs ? (data.gs.hits == null ? `MPC 比较位 0，τ=${data.gs.tau}` : `GS 命中 ${data.gs.hits}/${data.gs.rounds}，τ=${data.gs.tau}`) : `交集 < k=${data.threshold}`}，未达到概率门限，PSI 未启动）`
+        : `结果：交集基数 ${data.intersection}（Alice ${data.input_a} 条，Bob ${data.input_b} 条）`,
+      data.gs
+        ? `GS：ℓ=${data.gs.ell}，p=${data.gs.p}，τ=${data.gs.tau}，${data.gs.hits == null ? `MPC 比较位 ${data.gs.accept ? "1" : "0"}（引擎 ${data.gs.protocol}）` : `命中 ${data.gs.hits}/${data.gs.rounds}，估计交集 ${data.gs.estimated_intersection}`}`
+        : `门限：${data.threshold != null ? `k=${data.threshold}` : "未启用"}`,
+      data.gs && data.gs.circuit
+        ? `F-count 电路：${data.gs.circuit}（官方变长桶/index 适配；${data.gs.protocol}）；只公开 count > τ 的比较位，不公开 count。`
+        : `F-count 电路：本次未使用 MPC。`,
+      data.gs && data.gs.bands
+        ? `GS 保证：交集 ≥ ${data.gs.bands.accept_at_least} 高概率通过；≤ ${data.gs.bands.reject_at_most} 高概率只回 ⊥；中间是论文模糊区（${data.gs.rounds} 轮，误判上界 ${(Number(data.gs.confidence.false_accept_max) * 100).toFixed(1)}%/${(Number(data.gs.confidence.false_reject_max) * 100).toFixed(1)}%）。`
+        : `GS 保证：未启用门限。`,
       `传输：${data.transport === "relay" ? "盲中继" : "P2P 直连"}；调度台总耗时 ${Number(data.elapsed_s || 0).toFixed(2)}s`,
       `隐私边界：调度台只收到 stage_id、条数、状态和交集基数；未收到任何一方的集合或明文哈希。`,
       `暂存清理：${data.cleanup && data.cleanup.alice_staged_cleared && data.cleanup.bob_staged_cleared ? "两节点均已删除" : "见节点状态"}`,
-      "说明：两方精确 PSI 不返回交集元素，也没有门限 k；门限演示见三方 Qin-3 版本。",
+      "说明：GS 阶段只在节点计算 ell 位哈希像，控制面不接收元素；GS 不通过时不会启动 PSI。完整 F-count/SPDZ 口径与三方 Qin-3 见性能页。",
     ].join("\n");
   }
 
-  async function copyConclusion() {
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        /* fall through to execCommand */
+      }
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(conclusionText());
-      banner("结论已复制。", "ok");
+      ok = document.execCommand("copy");
     } catch (_) {
-      banner("复制失败，请手动选择结果文字。", "bad");
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  async function copyConclusion() {
+    const ok = await copyText(conclusionText());
+    if (ok) {
+      banner("结论已复制。", "ok");
+    } else {
+      banner("浏览器不允许自动复制，请手动选择结果文字。", "bad");
     }
   }
 
@@ -321,6 +479,9 @@
       input.addEventListener("blur", () => verifyStage(role));
     }
     $("runBtn").addEventListener("click", run);
+    $("gsEngine").addEventListener("change", syncGSEngine);
+    $("threshold").addEventListener("input", schedulePlan);
+    $("gsRounds").addEventListener("input", schedulePlan);
     $("recheckBtn").addEventListener("click", refreshNodes);
     $("sampleBtn").addEventListener("click", loadSample);
     $("copyBtn").addEventListener("click", copyConclusion);

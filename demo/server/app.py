@@ -193,6 +193,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/psi2p/config":
             self._json(200, psi2p.config())
             return
+        if path == "/api/psi2p/params":
+            query = parse_qs(parsed.query)
+            raw_k = (query.get("k") or query.get("threshold") or [""])[0]
+            raw_rounds = (query.get("rounds") or [""])[0]
+            engine = (query.get("engine") or ["hash"])[0]
+            try:
+                self._json(200, psi2p.gs_params(
+                    int(raw_k),
+                    int(raw_rounds) if raw_rounds else None,
+                    engine,
+                ))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "k/rounds 必须是整数"})
+            except psi2p.Psi2PError as exc:
+                self._json(400, {"error": str(exc)})
+            return
         if path == "/api/psi2p/node/staged":
             if not psi2p.authorized(self.headers):
                 self._json(401, {"error": "节点令牌无效"})
@@ -477,7 +493,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(exc.status, {"error": exc.message})
                 return
             try:
-                if path == "/api/psi2p/node/stage":
+                if path == "/api/psi2p/node/gs":
+                    self._json(200, psi2p.gs_snapshot(
+                        str(payload.get("stage_id", "")),
+                        int(payload.get("a") or 0),
+                        int(payload.get("b") or 0),
+                        int(payload.get("bits") or 0),
+                        payload.get("challenges"),
+                    ))
+                elif path == "/api/psi2p/node/stage":
                     self._json(200, psi2p.stage_text(
                         str(payload.get("role", "")).lower(),
                         str(payload.get("text", "")),

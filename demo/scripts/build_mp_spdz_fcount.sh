@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build MP-SPDZ and run the small, parameterised F-count sample.
+# Build MP-SPDZ and run the official F-count-SPDZ structure sample.
 #
 #   bash demo/scripts/build_mp_spdz_fcount.sh
 #   PAPER_MP_SPDZ_DIR=~/TPSST/MP-SPDZ bash demo/scripts/build_mp_spdz_fcount.sh --semi2k
@@ -41,9 +41,9 @@ else
 fi
 
 echo "[2/2] running 12-round sample (10 should pass, 13 should reject)"
-python3 "$ROOT/demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py" \
+python3 "$ROOT/demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py" --circuit official \
   --mp-spdz "$MP_SPDZ" \
-  --mpc "$ROOT/demo/thirdparty/ptpsi-ccs23/fcount/F-count-param.mpc.in" \
+  --mpc "$ROOT/demo/thirdparty/ptpsi-ccs23/F-count-SPDZ.mpc" \
   --input-a "$ROOT/demo/thirdparty/ptpsi-ccs23/fcount/samples/a.txt" \
   --input-b "$ROOT/demo/thirdparty/ptpsi-ccs23/fcount/samples/b.txt" \
   --rounds 12 --max-set 8 --target 10 --protocol "$MODE"

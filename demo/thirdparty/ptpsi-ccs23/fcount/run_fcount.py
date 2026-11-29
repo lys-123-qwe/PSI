@@ -23,6 +23,27 @@ import tempfile
 import time
 
 MOD63 = (1 << 63) - 1
+FCOUNT_DIR = os.path.dirname(os.path.abspath(__file__))
+PTPSI_DIR = os.path.dirname(FCOUNT_DIR)
+OFFICIAL_MPC = os.path.join(PTPSI_DIR, "F-count-SPDZ.mpc")
+RUNTIME_TEMPLATE = os.path.join(FCOUNT_DIR, "F-count-SPDZ.runtime.mpc.in")
+
+
+def _exec_env(mp_spdz: str) -> dict[str, str]:
+    """Give the MP-SPDZ binaries their own shared libraries.
+
+    The upstream binaries carry an absolute RUNPATH from the machine that
+    built them, so a copied/relocated MP-SPDZ tree cannot find libSPDZ.so.
+    Prepending the local paths keeps the build relocatable without touching
+    the upstream Makefile.
+    """
+    env = os.environ.copy()
+    parts = [os.path.join(mp_spdz, "local", "lib"), mp_spdz]
+    existing = env.get("LD_LIBRARY_PATH", "")
+    if existing:
+        parts.append(existing)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(parts)
+    return env
 
 
 def load_values(path: str) -> list[int]:
@@ -57,7 +78,7 @@ def normalise(value: int) -> int:
     return (int(value) % MOD63) + 1
 
 
-def bucketize(values: list[int], rounds: int, max_set: int) -> list[list[int]]:
+def bucketize(values: list[int], rounds: int, max_set: int = 0) -> list[list[int]]:
     buckets: list[list[int]] = [[] for _ in range(rounds)]
     for value in values:
         item = normalise(value)
@@ -65,7 +86,12 @@ def bucketize(values: list[int], rounds: int, max_set: int) -> list[list[int]]:
     result: list[list[int]] = []
     for bucket in buckets:
         ordered = sorted(set(bucket))
-        result.append(ordered[:max_set])
+        if max_set and len(ordered) > max_set:
+            raise RuntimeError(
+                f"GS 桶大小 {len(ordered)} 超过上限 {max_set}；"
+                "不要静默截断，请增大 --max-set 或减少 --rounds"
+            )
+        result.append(ordered if not max_set else ordered[:max_set])
     return result
 
 
@@ -77,12 +103,51 @@ def flatten(buckets: list[list[int]], max_set: int) -> list[int]:
     return data
 
 
+def flatten_variable(buckets: list[list[int]]) -> list[int]:
+    """Flatten variable-length buckets without padding or truncation."""
+    return [item for bucket in buckets for item in bucket]
+
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def render_template(path: str, rounds: int, max_set: int, target: int,
                     input_player_b: int = 1) -> str:
     with open(path, "r", encoding="utf-8") as handle:
         template = handle.read()
     return template.format(rounds=rounds, max_set=max_set, target=target,
                            input_player_b=int(input_player_b))
+
+
+def render_official_template(official_path: str, p1_lengths: list[int],
+                             p2_lengths: list[int], target: int,
+                             input_player_b: int = 1) -> str:
+    """Render the official F-count-SPDZ.mpc structure for one GS run.
+
+    The upstream circuit is not edited.  This adapter supplies the two things
+    that are missing upstream: P2_count and the per-round P1/P2 index lengths.
+    """
+    if len(p1_lengths) != len(p2_lengths) or not p1_lengths:
+        raise ValueError("P1/P2 桶长度必须非空且轮数一致")
+    if any(not isinstance(item, int) or item < 0 for item in p1_lengths + p2_lengths):
+        raise ValueError("桶长度必须是非负整数")
+    with open(RUNTIME_TEMPLATE, "r", encoding="utf-8") as handle:
+        template = handle.read()
+    return template.format(
+        rounds=len(p1_lengths),
+        p1_lengths=p1_lengths,
+        p2_lengths=p2_lengths,
+        p1_count=sum(p1_lengths),
+        p2_count=sum(p2_lengths),
+        target=int(target),
+        input_player_b=int(input_player_b),
+        official_sha256=sha256_file(official_path),
+    )
 
 
 def write_inputs(mp_spdz: str, data0: list[int], data1: list[int] | None = None) -> "InputGuard":
@@ -156,6 +221,7 @@ def _compile(mp_spdz: str, program: str, source: str, timeout: float) -> None:
     proc = subprocess.run(
         [sys.executable, "compile.py", "-R", "128", program],
         cwd=mp_spdz,
+        env=_exec_env(mp_spdz),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -189,6 +255,7 @@ def _run_emulate(mp_spdz: str, program: str, timeout: float) -> str:
         return subprocess.run(
             args,
             cwd=mp_spdz,
+            env=_exec_env(mp_spdz),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -292,6 +359,7 @@ def _run_semi2k(mp_spdz: str, program: str, timeout: float) -> str:
         subprocess.Popen(
             base + ["-p", str(party), program],
             cwd=mp_spdz,
+            env=_exec_env(mp_spdz),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -318,7 +386,8 @@ def _run_semi2k(mp_spdz: str, program: str, timeout: float) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mp-spdz", default=os.path.expanduser("~/TPSST/MP-SPDZ"))
-    parser.add_argument("--mpc", required=True)
+    parser.add_argument("--mpc", default="")
+    parser.add_argument("--circuit", choices=["official", "param"], default="")
     parser.add_argument("--input-a", default="")
     parser.add_argument("--input-b", default="")
     parser.add_argument("--n", type=int, default=64)
@@ -340,13 +409,27 @@ def main() -> int:
         raise RuntimeError("A/B 至少各需要一个元素")
 
     rounds = max(1, int(args.rounds or min(64, max(1, max(len(values_a), len(values_b)) // 2))))
-    max_set = max(1, min(64, int(args.max_set or 8)))
+    bucket_guard = max(1, min(64, int(args.max_set or 64)))
     target = int(args.target) if args.target >= 0 else max(0, rounds // 2)
-    buckets_a = bucketize(values_a, rounds, max_set)
-    buckets_b = bucketize(values_b, rounds, max_set)
+    buckets_a = bucketize(values_a, rounds, bucket_guard)
+    buckets_b = bucketize(values_b, rounds, bucket_guard)
     expected = sum(1 for left, right in zip(buckets_a, buckets_b) if set(left) & set(right))
-    data_a = flatten(buckets_a, max_set)
-    data_b = flatten(buckets_b, max_set)
+    max_bucket = max(1, max((len(item) for item in buckets_a + buckets_b), default=1))
+    mpc_path = os.path.abspath(args.mpc) if args.mpc else OFFICIAL_MPC
+    if args.circuit:
+        circuit = args.circuit
+    elif os.path.basename(mpc_path) == "F-count-SPDZ.mpc":
+        circuit = "official"
+    else:
+        circuit = "param"
+    if circuit == "official":
+        data_a = flatten_variable(buckets_a)
+        data_b = flatten_variable(buckets_b)
+        max_set = max_bucket
+    else:
+        max_set = max_bucket
+        data_a = flatten(buckets_a, max_set)
+        data_b = flatten(buckets_b, max_set)
 
     if args.dry_run:
         print(json.dumps({
@@ -361,6 +444,7 @@ def main() -> int:
             "compare": expected > target,
             "rounds": rounds,
             "max_set": max_set,
+            "circuit": circuit,
             "n": max(len(values_a), len(values_b)),
             "input_a": len(values_a),
             "input_b": len(values_b),
@@ -376,8 +460,15 @@ def main() -> int:
         raise RuntimeError(f"MP-SPDZ 目录无效：{mp_spdz}")
     emulate = args.protocol == "emulate"
     input_player_b = 0 if emulate else 1
-    source = render_template(args.mpc, rounds, max_set, target,
-                             input_player_b=input_player_b)
+    if circuit == "official":
+        source = render_official_template(mpc_path, [len(item) for item in buckets_a],
+                                          [len(item) for item in buckets_b], target,
+                                          input_player_b=input_player_b)
+    else:
+        if not args.mpc:
+            raise RuntimeError("param 电路需要 --mpc 指向 F-count-param.mpc.in")
+        source = render_template(mpc_path, rounds, max_set, target,
+                                 input_player_b=input_player_b)
     program = "fcount_" + hashlib.sha1(source.encode("utf-8")).hexdigest()[:12]
     timeout = args.timeout if args.timeout > 0 else (900.0 if args.protocol == "semi2k" else 300.0)
 
@@ -387,14 +478,24 @@ def main() -> int:
         # emulate.x is single-process: both bucket arrays are read from P0.
         with InputGuard(mp_spdz, data_a + data_b, keep=args.keep_inputs):
             output = _run_emulate(mp_spdz, program, timeout)
+        structure = (
+            "官方 F-count-SPDZ 变长桶结构"
+            if circuit == "official" else
+            "兼容用固定宽度 F-count 电路"
+        )
         scope = (
             "MP-SPDZ emulate 单进程明文模拟；两方输入合并到 P0 读取；"
-            "小规模参数化 F-count；不含网络"
+            + structure + "；不含网络"
         )
     else:
         with InputGuard(mp_spdz, data_a, data_b, keep=args.keep_inputs):
             output = _run_semi2k(mp_spdz, program, timeout)
-        scope = "MP-SPDZ semi2k 两方在线执行（live preprocessing）；小规模参数化 F-count"
+        structure = (
+            "官方 F-count-SPDZ 变长桶结构"
+            if circuit == "official" else
+            "兼容用固定宽度 F-count 电路"
+        )
+        scope = "MP-SPDZ semi2k 两方在线执行（live preprocessing）；" + structure
     elapsed = round(time.time() - started, 3)
     compare = _parse_output(output)
     if compare != (expected > target):
@@ -421,8 +522,15 @@ def main() -> int:
         "elapsed_s": elapsed,
         "wall_s": elapsed,
         "program": program,
+        "circuit": circuit,
+        "official_circuit": OFFICIAL_MPC,
+        "official_sha256": sha256_file(OFFICIAL_MPC),
         "scope": scope,
-        "note": "小规模参数化电路；不是论文 2^20 的优化 F-count，论文 1.62s 仅作参考。MPC 只公开门限比较位，不公开交集计数。",
+        "note": (
+            "按官方 F-count-SPDZ.mpc 的变长桶/index 结构运行；"
+            if circuit == "official" else
+            "固定宽度兼容电路，仅用于旧测试；"
+        ) + "不是论文 2^20 的优化 F-count，论文 1.62s 仅作参考。MPC 只公开门限比较位，不公开交集计数。",
     }))
     return 0
 

@@ -1,0 +1,18 @@
+{
+  "id": "01_quick_ad",
+  "scenario": "ad",
+  "files": {
+    "A": "01_quick_ad/A.txt",
+    "B": "01_quick_ad/B.txt",
+    "C": "01_quick_ad/C.txt"
+  },
+  "size_a": 200,
+  "size_b": 200,
+  "size_c": 200,
+  "intersection": 80,
+  "threshold_pass": 60,
+  "threshold_reject": 100,
+  "capacity_n_log": 8,
+  "capacity_n": 256,
+  "purpose": "30 秒讲清三方上传与门限判定"
+}

@@ -153,14 +153,66 @@
     }
   }
 
+  async function copyText(text) {
+    // navigator.clipboard only exists in a secure context; the demo is often
+    // opened over plain http on a lab IP, so keep an execCommand fallback.
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        /* fall through */
+      }
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function selectStagedId() {
+    const node = $("stagedId");
+    if (!node || !node.textContent || node.textContent === "—") return;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
   async function copyId() {
     if (!state.staged) return;
-    try {
-      await navigator.clipboard.writeText(state.staged.stage_id);
+    const value = state.staged.stage_id;
+    const ok = await copyText(value);
+    const button = $("copyBtn");
+    if (ok) {
       status("stage_id 已复制。", "ok");
-    } catch (_) {
-      status("复制失败，请手动选择上面的 stage_id。", "bad");
+      if (button) {
+        const label = button.textContent;
+        button.textContent = "已复制 ✓";
+        button.disabled = true;
+        setTimeout(() => {
+          button.textContent = label;
+          button.disabled = false;
+        }, 1500);
+      }
+      return;
     }
+    selectStagedId();
+    status("浏览器不允许自动复制，已帮你全选，按 Ctrl+C 即可。", "warn");
   }
 
   function fillSample() {
@@ -207,6 +259,7 @@
     $("clearBtn").addEventListener("click", clearAll);
     $("stageBtn").addEventListener("click", stage);
     $("copyBtn").addEventListener("click", copyId);
+    $("stagedId").addEventListener("click", selectStagedId);
     $("discardBtn").addEventListener("click", discard);
     $("nodeFile").addEventListener("change", onFile);
     $("nodeText").addEventListener("input", () => {
