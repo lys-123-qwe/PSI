@@ -1,0 +1,25 @@
+{
+  "enabled": false,
+  "port_base": 1320,
+  "token": "",
+  "nodes": [
+    {
+      "name": "node-p0",
+      "url": "http://192.0.2.10:8788",
+      "advertise_host": "192.0.2.10",
+      "roles": [0]
+    },
+    {
+      "name": "node-p1",
+      "url": "http://192.0.2.11:8788",
+      "advertise_host": "192.0.2.11",
+      "roles": [1]
+    },
+    {
+      "name": "node-p2",
+      "url": "http://192.0.2.12:8788",
+      "advertise_host": "192.0.2.12",
+      "roles": [2]
+    }
+  ]
+}

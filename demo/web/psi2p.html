@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · 两方隐私求交（Alice / Bob）</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .two-hero { display: grid; grid-template-columns: 1.25fr .75fr; gap: 20px; align-items: end; }
+    .two-hero h1 { font-size: clamp(30px, 4.4vw, 52px); line-height: 1.05; margin: 8px 0 12px; }
+    .two-hero p { color: var(--muted); font-size: 14px; line-height: 1.8; margin: 0; }
+    .two-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .two-stat { border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; font-size: 11px; color: var(--muted); }
+    .two-stat b { color: var(--cyan); font-size: 12px; }
+    .node-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+    .party-node { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: rgba(8, 21, 35, .62); }
+    .party-node.alice { border-color: rgba(56, 225, 208, .38); }
+    .party-node.bob { border-color: rgba(154, 140, 255, .38); }
+    .party-node header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .party-node h3 { margin: 0; font-size: 16px; }
+    .party-node .dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7f90; }
+    .party-node .dot.ok { background: var(--green); box-shadow: 0 0 10px rgba(62, 224, 143, .7); }
+    .party-node .dot.bad { background: var(--red); }
+    .party-node .meta { color: var(--muted); font-size: 11px; line-height: 1.7; margin: 0 0 12px; word-break: break-all; }
+    .party-node .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .party-node a.primary {
+      display: inline-flex; align-items: center; gap: 6px; text-decoration: none; border-radius: 12px;
+      padding: 11px 16px; font-weight: 700; color: #04121a;
+      background: linear-gradient(135deg, var(--cyan), #6fe7ff); box-shadow: 0 10px 28px rgba(56, 225, 208, .18);
+    }
+    .two-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; margin-top: 16px; }
+    .field { display: grid; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+    .field input, .field select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+      background: rgba(2, 9, 16, .62); color: var(--text); font: 12px/1.5 "Cascadia Code", Consolas, monospace; }
+    .check { margin-top: 7px; font-size: 11px; color: var(--muted); line-height: 1.6; }
+    .check.ok { color: #9df3c8; }
+    .check.bad { color: #ffb3b3; }
+    .two-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    .big-result { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 4px; }
+    .big-result strong { font-size: clamp(44px, 7vw, 76px); line-height: 1; color: var(--cyan); }
+    .big-result span { color: var(--muted); font-size: 12px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px; margin-top: 14px; }
+    .metric { border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px; background: rgba(2, 9, 16, .34); }
+    .metric span { display: block; color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+    .metric b { font-size: 13px; }
+    .privacy-box { margin-top: 14px; border: 1px solid rgba(56, 225, 208, .3); border-radius: 12px; padding: 12px 14px; background: rgba(56, 225, 208, .05); }
+    .privacy-box h4 { margin: 0 0 8px; font-size: 13px; color: var(--cyan); }
+    .privacy-box ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    .privacy-box b { color: var(--text); }
+    .banner { margin-top: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(8, 21, 35, .62); font-size: 12px; line-height: 1.8; color: var(--muted); }
+    .banner.ok { border-color: rgba(56, 225, 208, .36); background: rgba(56, 225, 208, .07); color: #c9fbf4; }
+    .banner.warn { border-color: rgba(255, 190, 90, .4); background: rgba(255, 190, 90, .08); color: #ffd9a0; }
+    .banner.bad { border-color: rgba(255, 120, 120, .35); background: rgba(255, 120, 120, .08); color: #ffb3b3; }
+    .hidden { display: none !important; }
+    .spin { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border: 2px solid rgba(255,255,255,.25);
+      border-top-color: var(--cyan); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 960px) { .two-hero, .two-grid, .node-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">Ψ</div>
+        <div>
+          <div class="brand-title">PSI<span>Lab</span></div>
+          <div class="brand-sub">两方隐私求交 · Alice / Bob 各自上传</div>
+        </div>
+      </div>
+      <a class="ghost ghost-small" href="/" style="margin-left:auto">← 演示首页</a>
+      <a class="ghost ghost-small" href="/real3" title="三方概率门限协议（Qin-3）">三方门限版</a>
+      <a class="ghost ghost-small" href="/component">平台组件</a>
+      <div class="mode-pill" id="modePill">两方真实后端</div>
+    </header>
+
+    <main>
+      <section class="two-hero">
+        <div>
+          <div class="kicker">TWO-PARTY PSI / EXACT INTERSECTION</div>
+          <h1>两方各自上传，<span>调度台只拿 stage_id</span>。</h1>
+          <p>Alice 和 Bob 各自在自己那台机器的上传页提交集合。调度台只保存两个 <code>stage_id</code>、条数和最终交集基数；两节点之间直接跑 BlazingFastPSI 协议，控制台不接触任何一方的明文或元素。</p>
+          <div class="two-stats">
+            <span class="two-stat"><b>2</b> 方参与</span>
+            <span class="two-stat"><b>0</b> 份明文进调度台</span>
+            <span class="two-stat"><b>1</b> 个结果：交集基数</span>
+            <span class="two-stat"><b>无门限</b> 精确 PSI</span>
+          </div>
+        </div>
+        <div class="banner" id="topNote">
+          两方精确 PSI 只回答“交集有多少人”，不返回交集元素，也没有 <code>k</code> 门限。<br />
+          需要“交集 ≥ k 才输出”的门限演示，请走 <a href="/real3" style="color:var(--cyan)">三方 Qin-3 版本</a>。
+        </div>
+      </section>
+
+      <div class="node-row">
+        <section class="party-node alice">
+          <header><span class="dot" id="dotAlice"></span><h3>Alice · 数据方 A</h3></header>
+          <p class="meta" id="metaAlice">正在探测 Alice 节点…</p>
+          <div class="actions">
+            <a class="primary" id="linkAlice" href="/psi2p/node?role=alice" target="_blank" rel="noopener">打开 Alice 上传页 →</a>
+          </div>
+        </section>
+        <section class="party-node bob">
+          <header><span class="dot" id="dotBob"></span><h3>Bob · 数据方 B</h3></header>
+          <p class="meta" id="metaBob">正在探测 Bob 节点…</p>
+          <div class="actions">
+            <a class="primary" id="linkBob" href="/psi2p/node?role=bob" target="_blank" rel="noopener">打开 Bob 上传页 →</a>
+          </div>
+        </section>
+      </div>
+
+      <div class="two-grid">
+        <section class="panel">
+          <div class="panel-label">STEP 01 · 填入两位参与方的 stage_id</div>
+          <div class="field">
+            <span>Alice 的 stage_id（只能来自 Alice 节点）</span>
+            <input id="stageAlice" autocomplete="off" spellcheck="false" placeholder="例如 3f9c2a1b7d4e6f8091a2" />
+            <div class="check" id="checkAlice">等待填写。</div>
+          </div>
+          <div class="field">
+            <span>Bob 的 stage_id（只能来自 Bob 节点）</span>
+            <input id="stageBob" autocomplete="off" spellcheck="false" placeholder="例如 8b1d4c0f2a6e9375c4d8" />
+            <div class="check" id="checkBob">等待填写。</div>
+          </div>
+          <div class="field">
+            <span>传输方式</span>
+            <select id="transport">
+              <option value="p2p">P2P 直连（推荐，两节点直接通信）</option>
+              <option value="relay">盲中继（只转发字节，不解析）</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>高级：端口 / 线程</span>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <input id="port" value="19100" inputmode="numeric" />
+              <input id="threads" value="8" inputmode="numeric" />
+            </div>
+          </div>
+          <div class="two-actions">
+            <button class="primary" id="runBtn" disabled>开始两方求交 →</button>
+            <button class="ghost" id="recheckBtn">重新检测节点</button>
+          </div>
+          <div class="banner" id="runBanner">填入双方 stage_id 后即可运行；每个 stage_id 只能使用一次。</div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-label">STEP 02 · 联调快捷方式</div>
+          <p class="hint" style="margin-top:0">没有第二台机器在场时，可用这个按钮把两份样例分别写到两个节点，再自动填入 stage_id。注意：当前浏览器会短暂持有两份样例明文，只用于联调，不作为隐私演示。</p>
+          <div class="two-actions">
+            <button class="ghost" id="sampleBtn">生成双方各 100 条样例并暂存</button>
+          </div>
+          <div class="banner" id="sampleBanner">样例交集固定 50 条：Alice 100000–100099，Bob 100050–100149。</div>
+          <div class="panel-label" style="margin-top:22px">调度台收到的信息</div>
+          <ul class="privacy-box" style="list-style:none;padding:0;margin:0;background:transparent;border:0">
+            <div style="color:var(--muted);font-size:12px;line-height:1.9">
+              · 两个 <b>stage_id</b> 与各自条数<br />
+              · 节点地址、端口、进程状态<br />
+              · 最终交集基数<br /><br />
+              <b style="color:var(--cyan)">不会收到</b>：文件、元素、明文哈希、交集明细。
+            </div>
+          </ul>
+        </section>
+      </div>
+
+      <section class="panel hidden" id="resultPanel" style="margin-top:18px">
+        <div class="panel-label">RESULT · 两方交集</div>
+        <div class="big-result"><strong id="resultBig">—</strong><span>共同元素个数（交集基数）</span></div>
+        <p class="hint" id="resultSub"></p>
+        <div class="metrics" id="metricGrid"></div>
+        <div class="privacy-box" id="privacyBox">
+          <h4>这次运行里，调度台真正接触到了什么</h4>
+          <ul id="privacyList"></ul>
+        </div>
+        <div class="two-actions">
+          <button class="ghost" id="copyBtn">复制结论</button>
+          <button class="ghost" id="exportBtn">导出 JSON</button>
+          <button class="primary" id="againBtn">再跑一次（需重新上传）</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/psi2p.js"></script>
+</body>
+</html>

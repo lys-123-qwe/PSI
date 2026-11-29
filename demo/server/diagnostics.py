@@ -10,11 +10,13 @@ import time
 from typing import Any
 
 import remote
+import paper_fcount
+import paper_psi
 from backends import effective_backend
 from orchestrator import backend_status, bench, progress
 
 APP_NAME = "PSI Lab Demo"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 STARTED_AT = time.time()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -149,6 +151,29 @@ def selfcheck(host: str, port: int) -> dict[str, Any]:
             "本机实测",
             "尚无 data/bench.json；性能页只有论文数字。Linux 上运行 bootstrap_linux.sh --bench 生成。",
         ))
+
+    psi_info = paper_psi.info()
+    checks.append(_check(
+        "ok",
+        "两方 PSI 路径",
+        (
+            "BlazingFastPSI 运行器就绪；性能页可分开跑两方精确 PSI（只返回交集基数）。"
+            if psi_info.get("available") else
+            psi_info.get("hint") or "未找到 BlazingFastPSI 运行器；不影响 Qin-3 演示。"
+        ),
+    ))
+
+    fcount_info = paper_fcount.info()
+    checks.append(_check(
+        "ok",
+        "F-count 路径",
+        (
+            f"MP-SPDZ F-count 运行器就绪（{fcount_info.get('mode')}）；"
+            "小规模电路可实测，2^20 优化管线需外部 runner。"
+            if fcount_info.get("available") else
+            fcount_info.get("hint") or "MP-SPDZ F-count 未就绪；不影响 Qin-3 演示。"
+        ),
+    ))
 
     writable = os.access(DATA, os.W_OK)
     checks.append(_check(

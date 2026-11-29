@@ -46,23 +46,18 @@
 #include <fcntl.h>
 #include <sys/poll.h>
 #include<time.h>
+#include "PsiNet.h"
 using namespace std;
 using namespace NTL;
 
 static int psiPortBase()
 {
-    static int base = []() {
-        const char* value = getenv("MYPSI_PORT_BASE");
-        int parsed = value ? atoi(value) : 1200;
-        if (parsed < 1024 || parsed > 64000) parsed = 1200;
-        return parsed;
-    }();
-    return base;
+    return psi_net::portBase();
 }
 
 static string psiEndpoint(int offset)
 {
-    return "localhost:" + to_string(psiPortBase() + offset);
+    return psi_net::endpoint(offset);
 }
 
 #include <set>
@@ -92,7 +87,10 @@ namespace osuCrypto
     void TPsiReceiver::clientSend(char* data, int port) {
         int sockClient = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in addrSrv;
-        addrSrv.sin_addr.s_addr = inet_addr("127.0.0.1");
+        int offset = port - psiPortBase();
+        int peer = psi_net::peerRole(offset, 0);
+        string host = (peer >= 0) ? psi_net::hostForRole(peer) : psi_net::genericPeerHost();
+        addrSrv.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(host).c_str());
         addrSrv.sin_family = AF_INET;
         addrSrv.sin_port = htons(port);
         connect(sockClient, (const struct sockaddr*)&addrSrv, sizeof(struct sockaddr_in));
@@ -109,7 +107,7 @@ namespace osuCrypto
         int arrayConnSock[BACKLOG] = { 0 }; // 这个初始化并不好，但其实无大碍
         sockaddr_in addr;
         memset(&addr, 0, sizeof(addr));
-        inet_aton("0.0.0.0", &addr.sin_addr);
+        addr.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(psi_net::bindHost()).c_str());
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
 
@@ -319,8 +317,12 @@ namespace osuCrypto
         // 测试OT
         IOService ios;
 
+        std::cout << "PSI_CONNECT role=0 offset=12 endpoint=" << psiEndpoint(12) << std::endl;
+        std::cout.flush();
         Channel recverChl1 = Session(ios, psiEndpoint(12), SessionMode::Client).addChannel();
         //Channel recverChl1_index = Session(ios, "localhost:1211", SessionMode::Client).addChannel();
+        std::cout << "PSI_CONNECT role=0 offset=13 endpoint=" << psiEndpoint(13) << std::endl;
+        std::cout.flush();
         Channel recverChl2 = Session(ios, psiEndpoint(13), SessionMode::Client).addChannel();
 
         // The code to be run by the OT receiver.

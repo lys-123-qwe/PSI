@@ -1,0 +1,7 @@
+# Alice sample: 6 elements, 3 common with b.txt
+101
+202
+303
+404
+505
+606

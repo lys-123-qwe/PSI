@@ -55,8 +55,16 @@ export MYPSI_TIMEOUT="${MYPSI_TIMEOUT:-300}"
 export HOST="${HOST:-0.0.0.0}"
 export PORT="${PORT:-8787}"
 
+# Node-agent identity for the distributed control plane.  The coordinator
+# starts role processes through /api/node/*; MYPSI_ROLE and MYPSI_HOST_P* are
+# injected per run, so never freeze them here.
+export PSI_NODE_NAME="${PSI_NODE_NAME:-$(hostname)}"
+export PSI_ADVERTISE_HOST="${PSI_ADVERTISE_HOST:-}"
+export PSI_NODE_TOKEN="${PSI_NODE_TOKEN:-}"
+
 echo "[backend] binary: $MYPSI_BIN"
 echo "[backend] library path: ${MYPSI_LD_LIBRARY_PATH:-system default}"
 echo "[backend] listening: http://$HOST:$PORT"
 echo "[backend] health: http://<this-host>:$PORT/api/health"
+echo "[backend] node name: $PSI_NODE_NAME; advertise host: ${PSI_ADVERTISE_HOST:-auto}"
 exec bash start.sh

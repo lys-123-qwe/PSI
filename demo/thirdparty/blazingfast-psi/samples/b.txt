@@ -1,0 +1,7 @@
+# Bob sample: 6 elements, 3 common with a.txt
+303
+404
+505
+707
+808
+909

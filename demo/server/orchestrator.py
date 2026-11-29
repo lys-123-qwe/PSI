@@ -28,7 +28,20 @@ def _truthy(value: str | None) -> bool:
 
 MAX_SET_ITEMS = 200
 MAX_ITEM_LEN = 64
-MAX_FILE_ITEMS = 131072
+
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    if value < low or value > high:
+        return default
+    return value
+
+
+MAX_FILE_ITEMS = _env_int("PSI_MAX_ITEMS", 131072, 1024, 1048576)
+MAX_N_LOG = min(20, max(8, (MAX_FILE_ITEMS - 1).bit_length()))
 _RE_HEX32 = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -485,8 +498,11 @@ def run_live(cfg: dict[str, Any]) -> dict[str, Any]:
     try:
         scenario = get_scenario(cfg["scenario"])
         n_log = int(cfg["n_log"])
-        if n_log > 17:
-            raise RuntimeError("当前二进制只映射到 2^17；请改用演示模式展示 2^18..2^20 的论文基准")
+        if n_log > MAX_N_LOG:
+            raise RuntimeError(
+                f"当前运营上限是 2^{MAX_N_LOG} = {2 ** MAX_N_LOG:,} 条/方；"
+                "更大规模请用 pTPSI 论文基准页展示，或提高 PSI_MAX_ITEMS 后重新部署"
+            )
         threshold = int(cfg["threshold"])
         patched = _truthy(os.environ.get("MYPSI_PATCHED"))
         in_files = cfg.get("in_files") or {}
@@ -633,6 +649,7 @@ def run_live(cfg: dict[str, Any]) -> dict[str, Any]:
         sizes = cfg.get("sizes") or {}
         real_size = len(hashes)
         reference = cfg.get("reference")
+        accepted = parsed["decision"] == "accept"
         return {
             "run_id": run_id,
             "mode": "live",
@@ -645,16 +662,18 @@ def run_live(cfg: dict[str, Any]) -> dict[str, Any]:
             "size_a": sizes.get("a"),
             "size_b": sizes.get("b"),
             "size_c": sizes.get("c"),
-            "actual_intersection": real_size if file_mode else common,
-            "reference_intersection": reference,
+            # pTPSI: below threshold the only output is ⊥.  Do not hand the
+            # exact intersection size (or elements) back to the caller.
+            "actual_intersection": (real_size if accepted else None) if file_mode else common,
+            "reference_intersection": (reference if accepted else None) if file_mode else None,
             "reference_matches_protocol": (
                 real_size == reference
                 if file_mode and parsed["decision"] == "accept" and reference is not None
                 else None
             ),
-            "intersection_size": (real_size if parsed["decision"] == "accept" else 0) if file_mode
+            "intersection_size": (real_size if accepted else 0) if file_mode
                                  else (parsed["intersection_size"] or 0),
-            "intersection_hashes": hashes,
+            "intersection_hashes": hashes if accepted else [],
             "decision": parsed["decision"],
             "parties": parties,
             "metrics": {**metrics, "parties": parties, "threads": 1, "security": "binary default"},
@@ -720,10 +739,12 @@ def _validate_file_config(cfg: dict[str, Any], scenario_id: str) -> dict[str, An
                 f"协议容量 2^{n_log} = {2 ** n_log:,} 小于最大集合 {capacity:,} 条；"
                 f"至少需要 2^{required_log} = {2 ** required_log:,}"
             )
-        if n_log > 17:
-            raise ValueError(f"协议容量最大 2^17 = {MAX_FILE_ITEMS:,} 条")
-    if n_log > 17:
-        raise ValueError(f"单方最多 {MAX_FILE_ITEMS} 条（2^17），当前最大 {capacity} 条，请先抽样")
+        if n_log > MAX_N_LOG:
+            raise ValueError(f"协议容量最大 2^{MAX_N_LOG} = {MAX_FILE_ITEMS:,} 条")
+    if n_log > MAX_N_LOG:
+        raise ValueError(
+            f"单方最多 {MAX_FILE_ITEMS:,} 条（2^{MAX_N_LOG}），当前最大 {capacity:,} 条，请先抽样"
+        )
     n = 2 ** n_log
     threshold = _cfg_int(cfg, "threshold", 1, n, min(100, n))
     return {
@@ -774,10 +795,12 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
     if scenario_id not in SCENARIOS:
         raise ValueError(f"未知场景 {scenario_id}；可选：{', '.join(SCENARIOS)}")
     mode = str(cfg.get("mode", "mock")).lower()
-    if mode not in {"mock", "live", "file"}:
-        raise ValueError("mode 只能是 mock、live 或 file")
-    if mode == "file":
-        return _validate_file_config(cfg, scenario_id)
+    if mode not in {"mock", "live", "file", "distributed"}:
+        raise ValueError("mode 只能是 mock、live、file 或 distributed")
+    if mode in {"file", "distributed"}:
+        validated = _validate_file_config(cfg, scenario_id)
+        validated["mode"] = mode
+        return validated
     data_mode = str(cfg.get("data_mode", "generated")).lower()
     if data_mode not in {"generated", "custom"}:
         raise ValueError("data_mode 只能是 generated 或 custom")

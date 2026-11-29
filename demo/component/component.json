@@ -1,0 +1,176 @@
+{
+  "schema": "psi-component/v1",
+  "name": "ptpsi-qin3",
+  "display_name": "三方概率门限 PSI（Qin-3）",
+  "version": "1.3.0",
+  "protocol": "myPSI-Qin-3 / 3-party probabilistic threshold PSI",
+  "paper": {
+    "title": "Efficient Multiparty Probabilistic Threshold Private Set Intersection",
+    "venue": "CCS 2023",
+    "scenario": "广告归因、拼车匹配、基因位点比对"
+  },
+  "runtime": {
+    "os": "linux",
+    "arch": "x86_64",
+    "entry": "frontend.exe",
+    "language": "C++14",
+    "crypto": ["libOTe IKNP", "NTL", "GMP", "Boost"],
+    "ntl": {
+      "used": true,
+      "purpose": "有限域/大整数运算（门限多项式与份额）"
+    }
+  },
+  "roles": [
+    {
+      "id": 0,
+      "name": "receiver",
+      "display_name": "接收方 P0",
+      "input": "自己集合的 128-bit 哈希",
+      "network": "连接 P1/P2 的 base+12 / base+13"
+    },
+    {
+      "id": 1,
+      "name": "sender-1",
+      "display_name": "发送方 P1",
+      "input": "自己集合的 128-bit 哈希",
+      "network": "监听 base+12，与 P2 通过 base+112/base+113 交换份额"
+    },
+    {
+      "id": 2,
+      "name": "sender-2",
+      "display_name": "发送方 P2",
+      "input": "自己集合的 128-bit 哈希",
+      "network": "监听 base+13，与 P1 通过 base+112/base+113 交换份额"
+    }
+  ],
+  "inputs": {
+    "sets": {
+      "type": "array",
+      "length": 3,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$",
+        "bits": 128,
+        "description": "浏览器侧 SHA-256 截断到 128 bit 的十六进制哈希"
+      }
+    },
+    "parameters": {
+      "n_log": {
+        "type": "integer",
+        "min": 8,
+        "max": 20,
+        "operational_max": 17,
+        "description": "协议容量 2^n_log；Qin-3 真实文件模式默认运营上限 2^17"
+      },
+      "threshold": {
+        "type": "integer",
+        "min": 1,
+        "description": "概率门限 k；交集数达到 k 才输出结果"
+      },
+      "common": {
+        "type": "integer",
+        "description": "兼容旧 CLI 的参数；真实文件模式由输入文件决定"
+      },
+      "peer_hosts": {
+        "type": "object",
+        "keys": ["0", "1", "2"],
+        "description": "P0/P1/P2 的可达地址，由节点代理注入 MYPSI_HOST_P0/P1/P2"
+      }
+    },
+    "constraints": {
+      "parties": 3,
+      "hash_bits": 128,
+      "max_items_per_party": 131072,
+      "hard_max_items_per_party": 1048576,
+      "capacity_n_log": {
+        "min": 8,
+        "max": 20,
+        "operational_max": 17
+      },
+      "error_policy": [
+        "单方超过 max_items_per_party 时拒绝启动，并提示先抽样",
+        "n_log 小于实际集合所需容量时拒绝启动",
+        "门限大于三方最小集合时拒绝启动",
+        "节点不可达或端口被占用时在启动阶段失败，不进入协议"
+      ]
+    }
+  },
+  "outputs": {
+    "decision": {
+      "type": "string",
+      "enum": ["accept", "reject"],
+      "description": "达到门限为 accept；否则 reject（协议输出 ⊥）"
+    },
+    "intersection_size": {
+      "type": "integer",
+      "description": "接受时的交集条数；拒绝时为 0"
+    },
+    "intersection_hashes": {
+      "type": "array",
+      "description": "仅 P0 在 accept 时输出；reject 时不输出任何元素"
+    },
+    "metrics": {
+      "type": "object",
+      "fields": ["offline_s", "share_s", "intersection_s", "total_s", "comm_mb"]
+    }
+  },
+  "limits": {
+    "max_items_per_party": 131072,
+    "hard_max_items_per_party": 1048576,
+    "capacity_n_log": 17,
+    "binary_supported_n_log": 20,
+    "hash_bits": 128,
+    "hash_hex_chars": 32,
+    "max_body_mb": 48,
+    "max_parties": 3,
+    "error_policy": [
+      "单方超过 max_items_per_party 时拒绝启动，并提示先抽样",
+      "n_log 小于实际集合所需容量时拒绝启动",
+      "门限大于三方最小集合时拒绝启动",
+      "节点不可达或端口被占用时在启动阶段失败，不进入协议"
+    ]
+  },
+  "network": {
+    "port_base_env": "MYPSI_PORT_BASE",
+    "bind_host_env": "MYPSI_BIND_HOST",
+    "role_host_env": ["MYPSI_HOST_P0", "MYPSI_HOST_P1", "MYPSI_HOST_P2"],
+    "ports": {
+      "p0_to_p1": "base+12",
+      "p0_to_p2": "base+13",
+      "p1_share": "base+112/base+113",
+      "p2_share": "base+112/base+113"
+    }
+  },
+  "privacy": {
+    "model": "semi-honest",
+    "plaintext_exchange": false,
+    "hash_only": true,
+    "threshold_mode": "probabilistic",
+    "reject_outputs_elements": false,
+    "note": "每个节点只持有自己的哈希集合；控制台只下发任务和读取状态。"
+  },
+  "deployment": {
+    "mode": ["single-machine", "distributed-3-node", "distributed-self-upload"],
+    "node_agent": "/api/node/start",
+    "control_plane": "/api/distributed/run",
+    "container_ready": false,
+    "kubernetes_ready": false
+  },
+  "versions": [
+    {
+      "version": "1.3.0",
+      "status": "active",
+      "changes": "新增注册查询、节点互通自检、长度/数量/位长约束块；暂存文件改为节点私有目录 0600"
+    },
+    {
+      "version": "1.2.0",
+      "status": "legacy",
+      "changes": "新增跨机地址解析、节点代理、分布式控制面、组件清单与容量边界"
+    },
+    {
+      "version": "1.1.0",
+      "status": "legacy",
+      "changes": "单机三进程真实后端、真实文件输入/交集输出"
+    }
+  ]
+}

@@ -51,6 +51,21 @@ die() { printf '\nERROR: %s\n' "$1" >&2; exit 1; }
 [[ -d "$LIBOTE_SRC/cryptoTools" ]] || die "no libOTe source at $LIBOTE_SRC"
 [[ -f "$SODIUM_DIR/lib/libsodium.a" ]] || die "no libsodium.a under $SODIUM_DIR/lib"
 
+# ------------------------------------------------- 0. sync distributed networking
+REPO_SRC="$(cd "$DEMO_DIR/.." && pwd)/sources/myPSI-Qin-3"
+if [[ -d "$REPO_SRC/libPSI" ]]; then
+  SRC_ABS="$(cd "$SRC" && pwd)"
+  REPO_ABS="$(cd "$REPO_SRC" && pwd)"
+  if [[ "$SRC_ABS" != "$REPO_ABS" ]]; then
+    say "0/5" "syncing distributed-network sources from $REPO_ABS"
+    cp "$REPO_ABS/libPSI/PsiNet.h" "$SRC_ABS/libPSI/PsiNet.h"
+    cp "$REPO_ABS/libPSI/TPsiReceiver.cpp" "$SRC_ABS/libPSI/TPsiReceiver.cpp"
+    cp "$REPO_ABS/libPSI/TPsiSender.cpp" "$SRC_ABS/libPSI/TPsiSender.cpp"
+    cp "$REPO_ABS/frontend/main.cpp" "$SRC_ABS/frontend/main.cpp"
+    cp "$REPO_ABS/frontend/TpsiMain.cpp" "$SRC_ABS/frontend/TpsiMain.cpp"
+    cp "$REPO_ABS/frontend/TPsiMain.h" "$SRC_ABS/frontend/TPsiMain.h"
+  fi
+fi
 # ---------------------------------------------------------------- 1. patch check
 if ! grep -q 'argc > 4' "$SRC/frontend/main.cpp" 2>/dev/null; then
   say "1/5" "applying patches/0001-decouple-common-from-threshold.patch"

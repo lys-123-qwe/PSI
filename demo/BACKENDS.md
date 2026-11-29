@@ -1,5 +1,10 @@
 # 两个真实后端：主备自动切换
 
+> 这份文档讲的是“远程真实后端池”的主备切换，适合单机真实模式或旧部署。
+> 如果目标是老师要求的“三方各自持有数据、通过网络交换密文”，请看
+> `DISTRIBUTED.md`：每个角色跑在独立节点代理上，浏览器或参与方只上传自己的集合，
+> 控制台在直传/各方自传模式下不接收集合。
+
 目标：你和对方各有一个 Linux 真实后端实例。可以在两台 Linux，也可以在导师同一台 Linux 上各起一个实例（端口隔离）。任何一个没有启动时，另一个仍能提供真实数据模式；全部不可用时，页面自动回落到演示模式，不影响讲解。
 
 ## 1. 结构
@@ -185,7 +190,7 @@ http://你的后端IP:8787
 http://对方的IP:8788
 ```
 
-4. 重新打开或刷新 Demo。你的 Linux 关闭后，首页/`/real` 顶部会显示：
+4. 重新打开或刷新 Demo。你的 Linux 关闭后，首页/`/real3` 顶部会显示：
 
 ```text
 主 不可达   备 在线 已选中
@@ -233,7 +238,7 @@ HOST=0.0.0.0 PORT=8788 ./start-backend.sh
 
 ## 5. 页面上的状态
 
-- 首页参数区、`/real` 顶部会显示“主 / 备”两个后端状态点；
+- 首页参数区、`/real3` 顶部会显示“主 / 备”两个后端状态点；
 - `主 在线 已选中`：当前用主后端；
 - `主 不可达，备 在线 已选中`：主后端没启动，自动切到备；
 - `主/备 都不可达`：页面提示真实后端不可用，演示模式仍可正常使用；
@@ -265,11 +270,11 @@ http://你的后端IP:8787
 主 不可达   备 在线 已选中
 ```
 
-然后直接跑 `/real` 三方样例，仍会调用对方自己的 Linux 后端。
+然后直接跑 `/real3` 三方样例，仍会调用对方自己的 Linux 后端。
 
 ### 场景 3：两个实例都关闭
 
-页面会提示真实后端不可用，自动回到演示模式；`/real` 的“开始”按钮会禁用，不会假装成功。
+页面会提示真实后端不可用，自动回到演示模式；`/real3` 的“开始”按钮会禁用，不会假装成功。
 
 ### 场景 4：主后端运行中掉线
 
@@ -319,17 +324,21 @@ WantedBy=multi-user.target
 
 ```bash
 bash demo/scripts/make-backend-bundle.sh \
-  --bin /home/lys/psi-demo/myPSI-frontend-patched
+  --bin /home/lys/psi-demo/myPSI-frontend-patched \
+  --lib-dir /home/lys/psi-demo/lib
 ```
 
 输出在 `outputs/PSI-Backend-Linux-x86_64-*.tar.gz`。包内包含：
+
+`--lib-dir` 指向二进制实际依赖的库目录（主要是 NTL 11 的 `libntl.so.44`）。
+不传时会到系统目录找库，只有在构建机本身装了对应版本时才成功。
 
 ```text
 PSI-Backend/
   start-backend.sh
   demo/                 # 最新 Demo 代码
   bin/myPSI-frontend-patched
-  lib/                  # libntl/libgmp/libgf2x/librelic
+  lib/                  # libntl.so.44 / libgmp / libgf2x / librelic
   README-BACKEND.md
   MANIFEST.txt          # sha256、大小、构建机信息
 ```

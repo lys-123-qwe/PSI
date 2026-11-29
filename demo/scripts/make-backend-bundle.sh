@@ -3,6 +3,7 @@
 #
 #   bash demo/scripts/make-backend-bundle.sh
 #   bash demo/scripts/make-backend-bundle.sh --bin /path/to/myPSI-frontend-patched --out /tmp/psi-backend.tar.gz
+#   bash demo/scripts/make-backend-bundle.sh --bin BIN --lib-dir /path/to/lib --out /tmp/psi-backend.tar.gz
 #
 # The bundle contains the demo, the patched Qin-3 binary and the small set of
 # shared libraries that binary needs.  Copy it to a second Linux machine and run
@@ -12,11 +13,13 @@ set -euo pipefail
 DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="$(cd "$DEMO_DIR/.." && pwd)"
 BIN="${MYPSI_BIN:-$DEMO_DIR/bin/myPSI-frontend-patched}"
+LIBDIR=""
 OUT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin) BIN="$2"; shift 2 ;;
+    --lib-dir) LIBDIR="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -36,6 +39,8 @@ mkdir -p "$PKG/demo" "$PKG/bin" "$PKG/lib"
 
 tar -C "$DEMO_DIR" \
   --exclude='./remote-backend.txt' \
+  --exclude='./distributed-nodes.json' \
+  --exclude='./psi2p-nodes.json' \
   --exclude='./bin' \
   --exclude='./server.log' \
   --exclude='./server-*.log' \
@@ -50,7 +55,11 @@ tar -C "$DEMO_DIR" \
 cp -f "$BIN" "$PKG/bin/myPSI-frontend-patched"
 chmod 755 "$PKG/bin/myPSI-frontend-patched"
 
-for lib in libntl.so.43 libgmp.so.10 libgf2x.so.3; do
+for lib in libntl.so.44 libgmp.so.10 libgf2x.so.3; do
+  if [[ -n "$LIBDIR" && -e "$LIBDIR/$lib" ]]; then
+    cp -Lf "$LIBDIR/$lib" "$PKG/lib/$lib"
+    continue
+  fi
   for base in /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu /lib64 /usr/lib64; do
     if [[ -e "$base/$lib" ]]; then
       cp -Lf "$base/$lib" "$PKG/lib/$lib"
@@ -83,7 +92,8 @@ cat > "$PKG/README-BACKEND.md" <<'EOF'
 # PSI 真实后端（Linux x86_64）
 
 这是一份可以直接拷到第二台 Linux 的后端包。它包含 Demo、已打补丁的
-Qin-3 二进制，以及运行所需的三个系统共享库。
+Qin-3 二进制，以及运行所需的共享库（NTL 11 的 `libntl.so.44`、libgmp、
+libgf2x）。
 
 ## 启动
 
@@ -123,7 +133,9 @@ http://对方的后端IP:8788
 
 ## 注意
 
-- 需要 x86_64 Linux，推荐 Ubuntu 20.04/22.04。
+- 需要 x86_64 Linux，推荐 Ubuntu 20.04/22.04。Ubuntu 18.04 只有
+  `libntl.so.35` 与 glibc 2.27，跑不了 22.04 上编译的二进制，需要按
+  `demo/DISTRIBUTED.md` 的 `runtime-2204` loader 方案运行。
 - 对外开放 Web 端口时请限制来源 IP，或加反向代理/鉴权；不要把 1212/1213、1332/1333 暴露到公网。
 - 如果二进制缺少系统库，执行 `ldd ./bin/myPSI-frontend-patched` 查看缺失项。
 EOF

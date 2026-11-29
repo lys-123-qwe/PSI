@@ -1,0 +1,26 @@
+[Unit]
+Description=PSI Demo Node Agent (new1, port 8788, Qin-3 P2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=new1
+WorkingDirectory=/home/new1/psi-demo/PSI-Backend/demo
+Environment=MYPSI_BIN=/home/new1/psi-demo/PSI-Backend/bin/myPSI-frontend-patched
+Environment=MYPSI_PATCHED=1
+Environment=MYPSI_TIMEOUT=300
+Environment=MYPSI_PORT_BASE=1320
+Environment=MYPSI_LD_LIBRARY_PATH=/home/new1/psi-demo/PSI-Backend/lib
+Environment=HOST=0.0.0.0
+Environment=PORT=8788
+Environment=PSI_NODE_NAME=new1
+Environment=PSI_ADVERTISE_HOST=59.70.82.129
+Environment=PSI_NODE_ROLES=2
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/new1/psi-demo/PSI-Backend/demo/server/app.py --host 0.0.0.0 --port 8788
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -15,18 +15,29 @@ ROOT = os.path.dirname(HERE)
 WEB = os.path.join(ROOT, "web")
 sys.path.insert(0, HERE)
 
-import ptpsi_backend  # noqa: E402
 import ccs23_backend  # noqa: E402
-import privacy_backend  # noqa: E402
+import component  # noqa: E402
+import distributed  # noqa: E402
+import limits  # noqa: E402
+import node_agent  # noqa: E402
 import remote  # noqa: E402
 from backends import effective_backend  # noqa: E402
 from diagnostics import APP_VERSION, selfcheck, server_info  # noqa: E402
 from orchestrator import acquire_port_lock, bench, cancel, progress, run  # noqa: E402
 from paper import run_paper_gs  # noqa: E402
+from paper_path import local_ready as paper_path_local_ready  # noqa: E402
 from paper_path import status as paper_path_status  # noqa: E402
+import psi2p  # noqa: E402
 from scenarios import DISABLED_SCENARIOS, SCENARIOS, default_config  # noqa: E402
 
 MAX_BODY = 48 * 1024 * 1024  # 3 x 131,072 hashes fit comfortably
+
+
+class RequestError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        self.status = status
+        self.message = message
+        super().__init__(message)
 
 
 def _scenario_payload() -> dict:
@@ -41,6 +52,9 @@ def _scenario_payload() -> dict:
         "disabled": DISABLED_SCENARIOS,
         "backend": effective_backend(),
         "remote": remote.summary(),
+        "distributed": distributed.config_summary(),
+        "limits": limits.limits(),
+        "component": component.versions(),
     }
 
 
@@ -59,6 +73,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-PSI-Node-Token")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.end_headers()
         self.wfile.write(body)
 
@@ -74,8 +91,39 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > MAX_BODY:
+            raise RequestError(413, "请求体过大（上限 48MB；2^20 单方约 35MB，单机/转发模式请先抽样或改用分布式直传）")
+        if length <= 0:
+            return {}
+        chunks = []
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        try:
+            payload = json.loads(b"".join(chunks).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise RequestError(400, "请求体不是合法 JSON") from None
+        if not isinstance(payload, dict):
+            raise RequestError(400, "请求体必须是 JSON 对象")
+        return payload
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-PSI-Node-Token")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -84,16 +132,30 @@ class Handler(BaseHTTPRequestHandler):
             self._file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
             return
         if path in ("/real", "/real.html"):
-            self._file(os.path.join(WEB, "real.html"), "text/html; charset=utf-8")
+            # "Real data" now means the two-party flow (Alice/Bob each upload).
+            # The Qin-3 three-party threshold page lives at /real3.
+            self._file(os.path.join(WEB, "psi2p.html"), "text/html; charset=utf-8")
             return
-        if path in ("/ptpsi", "/ptpsi.html"):
-            self._file(os.path.join(WEB, "ptpsi.html"), "text/html; charset=utf-8")
+        if path in ("/real3", "/real3.html"):
+            self._file(os.path.join(WEB, "real.html"), "text/html; charset=utf-8")
             return
         if path in ("/threshold", "/threshold.html"):
             self._file(os.path.join(WEB, "threshold.html"), "text/html; charset=utf-8")
             return
-        if path in ("/privacy", "/privacy.html"):
-            self._file(os.path.join(WEB, "privacy.html"), "text/html; charset=utf-8")
+        if path in ("/component", "/component.html"):
+            self._file(os.path.join(WEB, "component.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/node", "/node.html"):
+            self._file(os.path.join(WEB, "node.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/orchestrate", "/orchestrate.html"):
+            self._file(os.path.join(WEB, "orchestrate.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/psi2p", "/psi2p.html"):
+            self._file(os.path.join(WEB, "psi2p.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/psi2p/node", "/psi2p/node.html"):
+            self._file(os.path.join(WEB, "psi2p-node.html"), "text/html; charset=utf-8")
             return
         if path == "/api/ccs23/status":
             self._json(200, ccs23_backend.status())
@@ -101,13 +163,102 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ccs23/history":
             self._json(200, ccs23_backend.history())
             return
-        if path == "/api/ptpsi/status":
+        if path == "/api/component":
             query = parse_qs(parsed.query)
-            force = (query.get("force") or ["0"])[0].lower() in {"1", "true", "yes"}
-            self._json(200, ptpsi_backend.status(force=force))
+            version = (query.get("version") or [""])[0] or None
+            name = (query.get("name") or [""])[0] or None
+            try:
+                self._json(200, component.manifest(version, name=name))
+            except ValueError as exc:
+                self._json(404, {"error": str(exc)})
             return
-        if path == "/api/ptpsi/progress":
-            self._json(200, ptpsi_backend.progress())
+        if path == "/api/component/versions":
+            query = parse_qs(parsed.query)
+            name = (query.get("name") or [""])[0] or None
+            self._json(200, component.versions(name=name))
+            return
+        if path == "/api/component/registry":
+            query = parse_qs(parsed.query)
+            self._json(200, component.registry_query(
+                (query.get("name") or [""])[0],
+                (query.get("version") or [""])[0],
+            ))
+            return
+        if path == "/api/limits":
+            self._json(200, limits.limits())
+            return
+        if path == "/api/psi2p":
+            self._json(200, psi2p.info())
+            return
+        if path == "/api/psi2p/config":
+            self._json(200, psi2p.config())
+            return
+        if path == "/api/psi2p/node/staged":
+            if not psi2p.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            query = parse_qs(parsed.query)
+            try:
+                self._json(200, psi2p.staged_info((query.get("id") or [""])[0]))
+            except psi2p.Psi2PError as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/psi2p/node/status":
+            if not psi2p.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            query = parse_qs(parsed.query)
+            try:
+                self._json(200, psi2p.node_status((query.get("run_id") or [""])[0]))
+            except psi2p.Psi2PError as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/psi2p/relay/status":
+            if not psi2p.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            query = parse_qs(parsed.query)
+            try:
+                self._json(200, psi2p.relay_status((query.get("relay_id") or [""])[0]))
+            except psi2p.Psi2PError as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/distributed/status":
+            query = parse_qs(parsed.query)
+            refresh = (query.get("refresh") or ["0"])[0].lower() in {"1", "true", "yes"}
+            self._json(200, distributed.status(force=refresh))
+            return
+        if path == "/api/distributed/progress":
+            self._json(200, distributed.progress())
+            return
+        if path == "/api/distributed/probe":
+            self._json(200, distributed.probe())
+            return
+        if path.startswith("/api/node/"):
+            if not node_agent.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            if path == "/api/node/status":
+                self._json(200, node_agent.node_status())
+                return
+            if path == "/api/node/run":
+                query = parse_qs(parsed.query)
+                run_id = (query.get("run_id") or [""])[0]
+                include_hashes = (query.get("include_hashes") or ["0"])[0].lower() in {"1", "true", "yes"}
+                try:
+                    self._json(200, node_agent.status(run_id, include_hashes=include_hashes))
+                except ValueError as exc:
+                    self._json(404, {"error": str(exc)})
+                return
+            if path == "/api/node/staged":
+                query = parse_qs(parsed.query)
+                staged_id = (query.get("id") or [""])[0]
+                try:
+                    self._json(200, node_agent.staged_info(staged_id))
+                except ValueError as exc:
+                    self._json(404, {"error": str(exc)})
+                return
+            self._json(404, {"error": "未知节点接口"})
             return
         if path == "/api/config":
             self._json(200, _scenario_payload())
@@ -121,6 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "remote": remote.summary(),
                 "backend": effective_backend(),
+                "distributed": distributed.status(force=refresh),
             })
             return
         if path == "/api/health":
@@ -135,7 +287,10 @@ class Handler(BaseHTTPRequestHandler):
                 "uptime_s": info["uptime_s"],
                 "backend": info["backend"],
                 "remote": remote.summary(),
-                "active": bool(progress().get("active")) or remote.is_inflight(),
+                "distributed": distributed.config_summary(),
+                "distributed_active": bool(distributed.progress().get("active")),
+                "active": bool(progress().get("active")) or remote.is_inflight()
+                          or bool(distributed.progress().get("active")),
             })
             return
         if path == "/api/version":
@@ -145,7 +300,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, selfcheck(self.server.demo_host, self.server.demo_port))
             return
         if path == "/api/progress":
-            if remote.is_inflight():
+            if distributed.progress().get("active"):
+                snapshot = distributed.progress()
+            elif remote.is_inflight():
                 try:
                     snapshot = remote.proxy_progress()
                 except RuntimeError as exc:
@@ -158,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, bench())
             return
         if path == "/api/paper-bench":
-            if remote.configured():
+            if remote.configured() and not paper_path_local_ready():
                 try:
                     self._json(200, remote.proxy_paper_bench())
                 except RuntimeError as exc:
@@ -168,14 +325,43 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/paper-path":
             query = parse_qs(parsed.query)
-            run_gs = (query.get("run") or ["0"])[0].lower() in {"1", "true", "yes"}
-            if remote.configured():
+            run = (query.get("run") or ["0"])[0].lower()
+            stage = (query.get("stage") or [""])[0].lower()
+            if not stage:
+                stage = "gs" if run in {"1", "true", "yes"} else (run if run in {"psi", "fcount"} else "")
+            if stage not in {"", "gs", "psi", "fcount", "all"}:
+                self._json(400, {"error": "stage must be gs, fcount, psi, or all"})
+                return
+            try:
+                fcount_n = int((query.get("n") or ["0"])[0]) or None
+                fcount_rounds = int((query.get("rounds") or ["0"])[0]) or None
+                raw_target = (query.get("target") or query.get("k") or [""])[0]
+                fcount_target = int(raw_target) if raw_target != "" else None
+                raw_max_set = (query.get("max_set") or ["0"])[0]
+                fcount_max_set = int(raw_max_set) or None
+            except ValueError:
+                self._json(400, {"error": "n/rounds/target/max_set must be integers"})
+                return
+            if remote.configured() and not paper_path_local_ready():
                 try:
-                    self._json(200, remote.proxy_paper_path(run=run_gs))
+                    self._json(200, remote.proxy_paper_path(stage=stage, params={
+                        "n": fcount_n,
+                        "rounds": fcount_rounds,
+                        "target": fcount_target,
+                        "max_set": fcount_max_set,
+                    }))
                 except RuntimeError as exc:
                     self._json(200, {"mode": "paper-2party", "stages": [], "error": str(exc)})
             else:
-                self._json(200, paper_path_status(run_gs=run_gs))
+                self._json(200, paper_path_status(
+                    run_gs=stage in {"gs", "all"},
+                    run_fcount=stage in {"fcount", "all"},
+                    run_psi=stage in {"psi", "all"},
+                    fcount_n=fcount_n,
+                    fcount_rounds=fcount_rounds,
+                    fcount_target=fcount_target,
+                    fcount_max_set=fcount_max_set,
+                ))
             return
         if path == "/api/defaults":
             query = parse_qs(parsed.query)
@@ -200,8 +386,79 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if path == "/api/paper-path/run":
+            try:
+                payload = self._body()
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+                return
+            stage = str(payload.get("stage", "psi")).lower()
+            if stage not in {"gs", "psi", "fcount", "all"}:
+                self._json(400, {"error": "stage must be gs, fcount, psi, or all"})
+                return
+            n = payload.get("n")
+            if n is not None:
+                try:
+                    n = int(n)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "n must be an integer"})
+                    return
+            threads = payload.get("threads")
+            if threads is not None:
+                try:
+                    threads = int(threads)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "threads must be an integer"})
+                    return
+            rounds = payload.get("rounds")
+            if rounds is not None:
+                try:
+                    rounds = int(rounds)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "rounds must be an integer"})
+                    return
+            raw_target = payload.get("target", payload.get("k"))
+            target = None
+            if raw_target is not None:
+                try:
+                    target = int(raw_target)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "target must be an integer"})
+                    return
+            max_set = payload.get("max_set")
+            if max_set is not None:
+                try:
+                    max_set = int(max_set)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "max_set must be an integer"})
+                    return
+            if remote.configured() and not paper_path_local_ready():
+                try:
+                    self._json(200, remote.proxy_paper_path_run(
+                        stage=stage, n=n, threads=threads, rounds=rounds,
+                        target=target, max_set=max_set))
+                except RuntimeError as exc:
+                    self._json(200, {"mode": "paper-2party", "stages": [], "error": str(exc)})
+            else:
+                try:
+                    self._json(200, paper_path_status(
+                        run_gs=stage in {"gs", "all"},
+                        run_fcount=stage in {"fcount", "all"},
+                        run_psi=stage in {"psi", "all"},
+                        psi_n=n,
+                        psi_threads=threads,
+                        fcount_n=n,
+                        fcount_rounds=rounds,
+                        fcount_target=target,
+                        fcount_max_set=max_set,
+                    ))
+                except Exception as exc:  # noqa: BLE001 - surface to the demo UI
+                    self._json(500, {"mode": "paper-2party", "stages": [], "error": str(exc)})
+            return
         if path == "/api/cancel":
-            if remote.is_inflight():
+            if distributed.progress().get("active"):
+                payload = distributed.cancel()
+            elif remote.is_inflight():
                 try:
                     payload = remote.proxy_cancel()
                 except RuntimeError as exc:
@@ -210,40 +467,113 @@ class Handler(BaseHTTPRequestHandler):
                 payload = cancel()
             self._json(200, payload)
             return
-        if path == "/api/ptpsi/cancel":
-            self._json(200, ptpsi_backend.cancel())
-            return
-        if path == "/api/ptpsi/run":
+        if path.startswith("/api/psi2p/"):
+            if not psi2p.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length > MAX_BODY:
-                    self._json(413, {"error": "请求体过大；请减少参与方数量或单方元素数"})
-                    return
-                if length <= 0:
-                    raw = b"{}"
+                payload = self._body()
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+                return
+            try:
+                if path == "/api/psi2p/node/stage":
+                    self._json(200, psi2p.stage_text(
+                        str(payload.get("role", "")).lower(),
+                        str(payload.get("text", "")),
+                        str(payload.get("mode", "raw")).lower(),
+                        str(payload.get("label", "")),
+                    ))
+                elif path == "/api/psi2p/node/start":
+                    self._json(200, psi2p.start_node_run(payload))
+                elif path == "/api/psi2p/node/cancel":
+                    self._json(200, psi2p.cancel_node_run(str(payload.get("run_id", ""))))
+                elif path == "/api/psi2p/node/discard":
+                    self._json(200, psi2p.discard_staged(str(payload.get("stage_id", ""))))
+                elif path == "/api/psi2p/relay/start":
+                    self._json(200, psi2p.relay_start(payload))
+                elif path == "/api/psi2p/relay/stop":
+                    self._json(200, psi2p.relay_stop(str(payload.get("relay_id", ""))))
+                elif path == "/api/psi2p/run":
+                    self._json(200, psi2p.run_distributed(payload))
+                elif path == "/api/psi2p/selftest":
+                    self._json(200, psi2p.selftest(
+                        rounds=int(payload.get("rounds") or 8),
+                        size=int(payload.get("size") or 100),
+                        threads=int(payload.get("threads") or 4),
+                    ))
+                elif path == "/api/psi2p/cancel":
+                    run_id = str(payload.get("run_id", ""))
+                    self._json(200, psi2p.cancel_node_run(run_id))
                 else:
-                    chunks = []
-                    remaining = length
-                    while remaining > 0:
-                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                        remaining -= len(chunk)
-                    raw = b"".join(chunks)
-                payload = json.loads(raw.decode("utf-8"))
-                if not isinstance(payload, dict):
-                    self._json(400, {"error": "请求体必须是 JSON 对象"})
-                    return
-                self._json(200, ptpsi_backend.run(payload))
-            except ptpsi_backend.BusyError as exc:
-                self._json(409, {"error": str(exc)})
-            except json.JSONDecodeError:
-                self._json(400, {"error": "请求体不是合法 JSON"})
+                    self._json(404, {"error": "未知两方 PSI 接口"})
+            except psi2p.Psi2PError as exc:
+                self._json(400, {"error": str(exc)})
+            except (ValueError, TypeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"两方 PSI 接口异常：{exc}"})
+            return
+        if path == "/api/component/register":
+            try:
+                payload = self._body()
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+                return
+            try:
+                self._json(200, component.register(payload))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        if path == "/api/distributed/probe":
+            self._json(200, distributed.probe())
+            return
+        if path == "/api/distributed/run":
+            try:
+                payload = self._body()
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+                return
+            try:
+                self._json(200, distributed.run(payload))
+            except distributed.DistributedError as exc:
+                self._json(409 if "已有" in str(exc) else 400, {"error": str(exc)})
             except (ValueError, RuntimeError) as exc:
                 self._json(400, {"error": str(exc)})
             except Exception as exc:  # noqa: BLE001 - surface to the demo UI
-                self._json(500, {"error": f"PTPSI 后端异常：{exc}"})
+                self._json(500, {"error": f"分布式控制面异常：{exc}"})
+            return
+        if path == "/api/distributed/cancel":
+            self._json(200, distributed.cancel())
+            return
+        if path.startswith("/api/node/"):
+            if not node_agent.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            try:
+                payload = self._body()
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+                return
+            try:
+                if path == "/api/node/stage":
+                    self._json(200, node_agent.stage(payload))
+                elif path == "/api/node/start":
+                    self._json(200, node_agent.start(payload))
+                elif path == "/api/node/cancel":
+                    self._json(200, node_agent.cancel(str(payload.get("run_id", ""))))
+                elif path == "/api/node/probe":
+                    self._json(200, node_agent.probe(payload))
+                else:
+                    self._json(404, {"error": "未知节点接口"})
+            except node_agent.NodeBusy as exc:
+                self._json(409, {"error": str(exc)})
+            except node_agent.NodeError as exc:
+                self._json(503, {"error": str(exc)})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"节点代理异常：{exc}"})
             return
         if path in ("/api/ccs23/run", "/api/ccs23/experiment", "/api/ccs23/scan", "/api/ccs23/gs-curve", "/api/ccs23/real-curve"):
             try:
@@ -282,39 +612,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._json(500, {"error": f"CCS23 后端异常：{exc}"})
             return
-        if path == "/api/privacy/compute":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length > MAX_BODY:
-                    self._json(413, {"error": "请求体过大"})
-                    return
-                raw = b"{}"
-                if length > 0:
-                    chunks = []
-                    remaining = length
-                    while remaining > 0:
-                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                        remaining -= len(chunk)
-                    raw = b"".join(chunks)
-                payload = json.loads(raw.decode("utf-8"))
-                self._json(200, privacy_backend.compute(payload))
-            except json.JSONDecodeError:
-                self._json(400, {"error": "请求体不是合法 JSON"})
-            except (ValueError, RuntimeError) as exc:
-                self._json(400, {"error": str(exc)})
-            except Exception as exc:  # noqa: BLE001
-                self._json(500, {"error": f"概率模块异常：{exc}"})
-            return
         if path != "/api/run":
             self._json(404, {"error": "未知接口"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length > MAX_BODY:
-                self._json(413, {"error": "请求体过大（上限 48MB；三方各 2^17 条约 13MB）"})
+                self._json(413, {"error": "请求体过大（上限 48MB；2^20 单方约 35MB，单机/转发模式请先抽样或改用分布式直传）"})
                 return
             if length <= 0:
                 raw = b"{}"
@@ -333,7 +637,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "请求体必须是 JSON 对象"})
                 return
             requested = str(payload.get("mode", "")).lower()
-            if requested in {"live", "file"}:
+            if requested == "distributed":
+                result = distributed.run(payload)
+            elif requested in {"live", "file"}:
                 backend = effective_backend()
                 result = remote.proxy_run(payload) if backend.get("source") == "remote" else run(payload)
             else:

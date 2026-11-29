@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · 平台组件</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .component-hero { max-width: 920px; padding: 18px 0 24px; }
+    .component-hero p { color: var(--muted); font-size: 14px; line-height: 1.8; }
+    .component-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin: 18px 0; }
+    .component-toolbar label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+    .component-toolbar select, .component-toolbar input {
+      min-width: 220px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+      background: rgba(2, 9, 16, 0.62); color: var(--text); font-size: 14px;
+    }
+    .component-toolbar input { min-width: 160px; }
+    .component-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .component-card { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: rgba(8, 21, 35, 0.55); }
+    .component-card span { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+    .component-card strong { display: block; margin-top: 8px; font-size: 18px; }
+    .component-card small { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .manifest-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .manifest-table th, .manifest-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .manifest-table th { color: var(--muted); font-weight: 500; }
+    .manifest-table code { color: var(--cyan); }
+    .manifest-json {
+      margin: 12px 0 0; padding: 14px; border-radius: 12px; border: 1px solid var(--line);
+      background: rgba(2, 9, 16, 0.62); color: var(--muted); font: 12px/1.7 "Cascadia Code", Consolas, monospace;
+      max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .role-chip { display: inline-flex; align-items: center; gap: 7px; margin: 4px 6px 0 0; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+    .role-chip b { color: var(--cyan); }
+    .component-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="noise"></div>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark">Ψ</span>
+        <span><b>PSI Lab</b><small>平台组件封装</small></span>
+      </a>
+      <nav class="steps">
+        <a class="ghost ghost-small" href="/">演示首页</a>
+      <a class="ghost ghost-small" href="/real">两方求交</a>
+      <a class="ghost ghost-small" href="/real3">三方门限</a>
+        <a class="ghost ghost-small" href="/orchestrate">拖拽编排</a>
+        <a class="ghost ghost-small" href="/threshold">论文复现</a>
+      </nav>
+      <div class="mode-pill">组件 v<span id="versionPill">—</span></div>
+    </header>
+
+    <main>
+      <section class="component-hero">
+        <div class="eyebrow">COMPONENT MANIFEST</div>
+        <h1 id="heroTitle">三方概率门限 PSI，封装成可注册的平台组件</h1>
+        <p id="heroText">
+          这个页面把算法能力写成平台能读的清单：组件名、版本、输入输出、参数、容量边界、网络端口和隐私边界。
+          后续接入隐语/K8S 类平台时，平台按清单注册、按版本选择、按参数编排，不需要改协议代码。
+        </p>
+      </section>
+
+      <section class="component-toolbar">
+        <label><span>选择组件</span><select id="componentSelect"></select></label>
+        <label><span>选择版本</span><select id="versionSelect"></select></label>
+        <button class="ghost" id="refreshBtn">刷新运行状态</button>
+        <button class="primary" id="downloadBtn">下载 manifest</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-label">组件概览</div>
+        <div class="component-grid" id="summaryGrid"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">输入 / 输出 / 参数</div>
+        <div id="ioContent"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">角色与网络</div>
+        <div id="rolesContent"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">注册示例</div>
+        <p class="hint">演示服务内置一个轻量注册表；生产平台可把同一份 manifest 注册到组件市场。</p>
+        <pre class="manifest-json" id="registerExample"></pre>
+        <div class="component-actions">
+          <button class="primary" id="registerBtn">注册到演示注册表</button>
+          <button class="ghost" id="copyCurlBtn">复制注册命令</button>
+        </div>
+        <p class="hint" id="registerStatus"></p>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">注册查询</div>
+        <div class="component-toolbar">
+          <label><span>组件名</span><input id="registryName" type="text" placeholder="ptpsi-qin3" autocomplete="off" /></label>
+          <label><span>版本</span><input id="registryVersion" type="text" placeholder="1.2.0" autocomplete="off" /></label>
+          <button class="ghost" id="registryQueryBtn" type="button">查询注册表</button>
+        </div>
+        <div class="component-grid" id="registryList"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">完整 manifest</div>
+        <pre class="manifest-json" id="manifestJson"></pre>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/static/component.js"></script>
+</body>
+</html>

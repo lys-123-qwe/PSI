@@ -1,0 +1,157 @@
+{
+  "schema": "psi-component/v1",
+  "name": "blazingfast-psi-2p",
+  "display_name": "两方精确 PSI（BlazingFastPSI）",
+  "version": "1.0.0",
+  "protocol": "BlazingFastPSI online phase / two-party exact PSI",
+  "paper": {
+    "title": "Blazing Fast PSI from Improved OKVS and Subfield VOLE",
+    "venue": "ACM CCS 2022",
+    "scenario": "两方名单求交、跨机构黑名单比对、广告曝光与成交碰撞"
+  },
+  "runtime": {
+    "os": "linux",
+    "arch": "x86_64",
+    "entry": "alice",
+    "language": "C++17",
+    "crypto": ["emp-tool NetIO", "emp-ot", "PackedArray"],
+    "source_commit": "e5eef38457c8df06cadb1988123a2b5976fd5af6"
+  },
+  "roles": [
+    {
+      "id": 1,
+      "name": "alice",
+      "display_name": "Alice（接收方 / 监听方）",
+      "input": "自己的 uint32 集合；只保存在 Alice 节点",
+      "network": "监听 TCP 端口，等待 Bob 连接"
+    },
+    {
+      "id": 2,
+      "name": "bob",
+      "display_name": "Bob（发送方 / 连接方）",
+      "input": "自己的 uint32 集合；只保存在 Bob 节点",
+      "network": "连接 Alice 的 host:port，或连接盲转发中继"
+    }
+  ],
+  "inputs": {
+    "sets": {
+      "type": "array",
+      "length": 2,
+      "items": {
+        "type": "integer",
+        "min": 0,
+        "max": 4294967295,
+        "description": "每行一个无符号 32 位整数；# 开头为注释；重复元素自动去重"
+      }
+    },
+    "parameters": {
+      "transport": {
+        "type": "string",
+        "enum": ["p2p", "relay"],
+        "default": "p2p",
+        "description": "p2p 为 Bob 直连 Alice；relay 为 Bob 经盲转发中继连接 Alice"
+      },
+      "port": {
+        "type": "integer",
+        "min": 1,
+        "max": 65535,
+        "default": 19100,
+        "description": "Alice 监听端口；relay 模式下同时作为中继到 Alice 的目标端口"
+      },
+      "peer_host": {
+        "type": "string",
+        "description": "Bob 连接的主机；p2p 为 Alice 地址，relay 为中继地址"
+      },
+      "threads": {
+        "type": "integer",
+        "min": 1,
+        "max": 256,
+        "default": 8,
+        "description": "OpenMP 线程数"
+      },
+      "timeout_s": {
+        "type": "number",
+        "default": 300,
+        "description": "单次运行超时"
+      }
+    },
+    "constraints": {
+      "parties": 2,
+      "input_bits": 32,
+      "max_items_per_party": 1048576,
+      "capacity_n_log": 20,
+      "error_policy": [
+        "单方超过 2^20 条时拒绝启动",
+        "端口被占用或对端不可达时在连接阶段失败",
+        "只返回交集基数；不返回交集元素"
+      ]
+    }
+  },
+  "outputs": {
+    "intersection": {
+      "type": "integer",
+      "description": "交集基数；由 Alice 侧输出，Bob 侧不重复计算"
+    },
+    "elapsed_s": {
+      "type": "number",
+      "description": "Alice 在线阶段累计时间"
+    },
+    "communication_mb": {
+      "type": "number",
+      "description": "双方 NetIO 计数器之和，近似通信量"
+    },
+    "result_scope": {
+      "type": "string",
+      "const": "intersection cardinality only; element recovery is not implemented"
+    }
+  },
+  "limits": {
+    "max_parties": 2,
+    "max_items_per_party": 1048576,
+    "capacity_n_log": 20,
+    "binary_supported_n_log": 20,
+    "input_bits": 32,
+    "hash_bits": 128,
+    "threads_max": 256,
+    "max_body_mb": 48
+  },
+  "network": {
+    "listen_host": "0.0.0.0",
+    "ports": {
+      "alice_listen": "port",
+      "bob_connect": "alice:port 或 relay:relay_port",
+      "relay_listen": "relay_port",
+      "relay_to_alice": "alice:port"
+    },
+    "relay": {
+      "mode": "blind-tcp-forwarder",
+      "sees": "PSI protocol bytes only",
+      "plaintext_inspected": false,
+      "payload_logged": false
+    }
+  },
+  "privacy": {
+    "model": "semi-honest",
+    "plaintext_exchange": false,
+    "result_scope": "intersection cardinality only",
+    "relay_sees": "ciphertext/protocol bytes only",
+    "relay_plaintext_access": false,
+    "control_plane_receives_sets": false,
+    "note": "Alice 和 Bob 各自在自己的节点暂存输入并运行自己的进程；控制面只传 stage_id、地址、端口和最终交集基数。"
+  },
+  "deployment": {
+    "mode": ["two-node-p2p", "two-node-relay", "loopback-selftest"],
+    "node_stage": "/api/psi2p/node/stage",
+    "node_start": "/api/psi2p/node/start",
+    "control_plane": "/api/psi2p/run",
+    "relay_start": "/api/psi2p/relay/start",
+    "container_ready": false
+  },
+  "versions": [
+    {
+      "version": "1.0.0",
+      "status": "active",
+      "changes": "接入固定提交的两方在线阶段；新增 P2P/盲转发双机模式、节点暂存与控制面编排。"
+    }
+  ]
+}

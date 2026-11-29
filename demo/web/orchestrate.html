@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · 两方双节点编排</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .orch-hero { display: grid; grid-template-columns: 1.2fr .8fr; gap: 18px; align-items: end; }
+    .orch-hero h1 { margin: 6px 0 10px; font-size: clamp(28px, 4vw, 48px); line-height: 1.06; }
+    .orch-hero p { color: var(--muted); line-height: 1.8; margin: 0; }
+    .orch-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+    .orch-badge { border: 1px solid var(--line); border-radius: 999px; padding: 7px 11px; font-size: 11px; color: var(--muted); }
+    .orch-badge b { color: var(--cyan); }
+    .orch-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; margin-top: 16px; }
+    .orch-panel { border: 1px solid var(--line); border-radius: 16px; background: rgba(8, 21, 35, .62); padding: 16px; }
+    .orch-panel h3 { margin: 0 0 6px; font-size: 14px; }
+    .orch-panel .hint { margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .field-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .field { display: grid; gap: 6px; margin-bottom: 10px; }
+    .field span { color: var(--muted); font-size: 11px; }
+    .field input, .field select, .field textarea {
+      width: 100%; border: 1px solid var(--line); border-radius: 10px; background: rgba(2, 9, 16, .62);
+      color: var(--text); padding: 10px 11px; font: 12px/1.5 "Cascadia Code", Consolas, monospace;
+    }
+    .field textarea { min-height: 108px; resize: vertical; }
+    .palette { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .palette-card {
+      cursor: grab; user-select: none; border: 1px solid var(--line); border-radius: 12px;
+      padding: 9px 11px; background: rgba(56, 225, 208, .06); color: var(--text); font-size: 12px;
+    }
+    .palette-card:active { cursor: grabbing; }
+    .palette-card small { display: block; color: var(--muted); font-size: 10px; margin-top: 3px; }
+    .pipeline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .pipe-slot {
+      min-height: 108px; border: 1px dashed rgba(56, 225, 208, .28); border-radius: 12px;
+      padding: 10px; background: rgba(2, 9, 16, .36); display: grid; align-content: start; gap: 6px;
+    }
+    .pipe-slot.over { border-color: var(--cyan); background: rgba(56, 225, 208, .10); }
+    .pipe-slot.done { border-style: solid; border-color: rgba(62, 224, 143, .45); background: rgba(62, 224, 143, .07); }
+    .pipe-slot span { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+    .pipe-slot b { font-size: 12px; }
+    .pipe-slot small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .pipe-slot button { justify-self: start; margin-top: auto; }
+    .node-card { border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: rgba(2, 9, 16, .34); }
+    .node-card h4 { margin: 0 0 4px; font-size: 13px; }
+    .node-card .node-role { color: var(--muted); font-size: 11px; }
+    .stage-status { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .stage-status.ok { border-color: rgba(62, 224, 143, .4); color: #b8f5d3; background: rgba(62, 224, 143, .07); }
+    .stage-status.bad { border-color: rgba(255, 120, 120, .4); color: #ffb3b3; background: rgba(255, 120, 120, .07); }
+    .run-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .run-row .hint { margin: 0; }
+    .big-result { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 4px; }
+    .big-result strong { font-size: clamp(38px, 6vw, 64px); line-height: 1; color: var(--cyan); }
+    .big-result span { color: var(--muted); font-size: 12px; }
+    .result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+    .result-cell { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: rgba(2, 9, 16, .34); }
+    .result-cell span { display: block; color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+    .result-cell b { font-size: 12px; }
+    .checklist { display: grid; gap: 7px; margin-top: 12px; }
+    .checklist div { display: flex; gap: 8px; align-items: flex-start; font-size: 11px; color: var(--muted); line-height: 1.6; }
+    .checklist i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-top: 5px; flex: 0 0 auto; }
+    .selftest { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 11px; background: rgba(2, 9, 16, .3); }
+    .selftest table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; }
+    .selftest th, .selftest td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--line); }
+    .selftest th { color: var(--muted); font-weight: 500; }
+    .hidden { display: none !important; }
+    @media (max-width: 900px) { .orch-hero, .orch-grid { grid-template-columns: 1fr; } .pipeline { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <div class="noise"></div>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="brand-mark">Ψ</span><span><b>PSI Lab</b><small>两方双节点编排</small></span></a>
+      <nav class="steps">
+        <a class="ghost ghost-small" href="/">演示首页</a>
+      <a class="ghost ghost-small" href="/real3">三方门限</a>
+        <a class="ghost ghost-small" href="/component?name=blazingfast-psi-2p">组件清单</a>
+      </nav>
+      <div class="mode-pill">2-PARTY · P2P / RELAY</div>
+    </header>
+
+    <main>
+      <section class="orch-hero">
+        <div>
+          <div class="eyebrow">DRAG-AND-DROP ORCHESTRATION</div>
+          <h1>Alice 和 Bob 各持数据，<br />只交换 PSI 协议消息</h1>
+          <p>
+            这是两方精确 PSI 组件，不是 Qin-3 三方门限协议。Alice 节点只保存 Alice 的集合，Bob 节点只保存 Bob 的集合；
+            控制面只拿到 <code>stage_id</code>、地址、端口和最终交集基数。P2P 模式由 Bob 直连 Alice；中转模式只增加一个盲转发中继。
+          </p>
+          <p style="margin-top:10px">
+            更贴合现场演示的入口是 <a href="/psi2p" style="color:var(--cyan)">/psi2p</a>：Alice 和 Bob 各自在自己的机器上传，
+            调度台只填两个 <code>stage_id</code>。本页仍可用于单人联调；每次运行后暂存会被删除，重跑需要重新上传。
+          </p>
+          <div class="orch-badges">
+            <span class="orch-badge"><b>源码</b> BlazingFastPSI @ e5eef38</span>
+            <span class="orch-badge"><b>结果</b> 交集基数（不返回元素）</span>
+            <span class="orch-badge"><b>安全</b> 半诚实</span>
+            <span class="orch-badge"><b>容量</b> 2^20 / 单方</span>
+          </div>
+        </div>
+        <div class="orch-panel">
+          <h3>运行前置</h3>
+          <p class="hint">两台节点都要有可执行的 <code>alice</code> 二进制。页面会在各自节点暂存输入，然后由控制面编排。</p>
+          <div id="binaryInfo" class="stage-status">正在检查两方二进制…</div>
+          <div id="nodeInfo" class="stage-status">正在读取节点配置…</div>
+        </div>
+      </section>
+
+      <section class="orch-grid">
+        <div class="orch-panel">
+          <h3>1 · 拖拽编排</h3>
+          <p class="hint">从左侧拖到槽位；顺序固定为 Alice 数据、Bob 数据、PSI 组件、结果。也可以点“自动编排”。</p>
+          <div class="palette">
+            <div class="palette-card" draggable="true" data-type="alice">Alice 数据<small>data-source · role=alice</small></div>
+            <div class="palette-card" draggable="true" data-type="bob">Bob 数据<small>data-source · role=bob</small></div>
+            <div class="palette-card" draggable="true" data-type="psi">两方 PSI 组件<small>blazingfast-psi-2p@1.0.0</small></div>
+            <div class="palette-card" draggable="true" data-type="result">结果<small>intersection cardinality</small></div>
+          </div>
+          <div class="pipeline" id="pipeline">
+            <div class="pipe-slot" data-accept="alice"><span>slot 1</span><b>Alice 数据</b><small>拖入 data-source</small></div>
+            <div class="pipe-slot" data-accept="bob"><span>slot 2</span><b>Bob 数据</b><small>拖入 data-source</small></div>
+            <div class="pipe-slot" data-accept="psi"><span>slot 3</span><b>PSI 组件</b><small>拖入 algorithm</small></div>
+            <div class="pipe-slot" data-accept="result"><span>slot 4</span><b>结果</b><small>拖入 sink</small></div>
+          </div>
+          <div class="run-row">
+            <button class="ghost ghost-small" id="autoPipeline" type="button">自动编排</button>
+            <button class="ghost ghost-small" id="clearPipeline" type="button">清空</button>
+            <span class="hint" id="pipelineStatus">编排未完成</span>
+          </div>
+        </div>
+
+        <div class="orch-panel">
+          <h3>2 · 节点与传输</h3>
+          <p class="hint">默认读取 <code>demo/psi2p-nodes.json</code>。浏览器会直接向各节点上传，控制面不接触集合。</p>
+          <div class="field-row">
+            <label class="field"><span>Alice 节点</span><input id="aliceUrl" type="url" autocomplete="off" /></label>
+            <label class="field"><span>Bob 节点</span><input id="bobUrl" type="url" autocomplete="off" /></label>
+          </div>
+          <div class="field-row three">
+            <label class="field"><span>传输</span><select id="transport"><option value="p2p">P2P 直连</option><option value="relay">云中转</option></select></label>
+            <label class="field"><span>Alice 端口</span><input id="port" type="number" min="1" max="65535" value="19100" /></label>
+            <label class="field"><span>线程</span><input id="threads" type="number" min="1" max="256" value="8" /></label>
+          </div>
+          <div class="field-row hidden" id="relayRow">
+            <label class="field"><span>中转节点</span><input id="relayUrl" type="url" autocomplete="off" /></label>
+            <label class="field"><span>中转监听端口</span><input id="relayPort" type="number" min="1" max="65535" value="19101" /></label>
+          </div>
+          <label class="field"><span>节点令牌（可选，需与节点环境变量一致）</span><input id="nodeToken" type="password" autocomplete="off" placeholder="留空表示节点未启用令牌" /></label>
+          <div class="stage-status" id="transportNote">P2P：Bob 直接连接 Alice 的监听端口。</div>
+        </div>
+      </section>
+
+      <section class="orch-panel" style="margin-top:16px">
+        <h3>3 · 各方只上传自己的数据</h3>
+        <p class="hint">每张卡的上传按钮只请求对应节点。输入为每行一个 uint32；也可以选 <code>sha256_u32</code> 适配器把任意字符串映射到 32 位。</p>
+        <div class="orch-grid">
+          <div class="node-card">
+            <h4>Alice · 接收方 / 监听方</h4>
+            <div class="node-role" id="aliceNodeLabel">只保存 Alice 集合</div>
+            <label class="field" style="margin-top:10px"><span>数据文件（可选）</span><input id="aliceFile" type="file" accept=".txt,.csv,text/plain" /></label>
+            <label class="field"><span>或直接粘贴</span><textarea id="aliceText" placeholder="100000&#10;100001&#10;100002"></textarea></label>
+            <div class="field-row">
+              <label class="field"><span>输入模式</span><select id="aliceMode"><option value="raw">raw · uint32</option><option value="sha256_u32">sha256_u32 · 适配器</option></select></label>
+              <div class="field"><span>&nbsp;</span><button class="ghost" id="aliceSample" type="button">填入 100 条样例</button></div>
+            </div>
+            <button class="primary" id="aliceStageBtn" type="button">只上传到 Alice 节点</button>
+            <div class="stage-status" id="aliceStageStatus">尚未上传</div>
+          </div>
+          <div class="node-card">
+            <h4>Bob · 发送方 / 连接方</h4>
+            <div class="node-role" id="bobNodeLabel">只保存 Bob 集合</div>
+            <label class="field" style="margin-top:10px"><span>数据文件（可选）</span><input id="bobFile" type="file" accept=".txt,.csv,text/plain" /></label>
+            <label class="field"><span>或直接粘贴</span><textarea id="bobText" placeholder="100050&#10;100051&#10;100052"></textarea></label>
+            <div class="field-row">
+              <label class="field"><span>输入模式</span><select id="bobMode"><option value="raw">raw · uint32</option><option value="sha256_u32">sha256_u32 · 适配器</option></select></label>
+              <div class="field"><span>&nbsp;</span><button class="ghost" id="bobSample" type="button">填入 100 条样例</button></div>
+            </div>
+            <button class="primary" id="bobStageBtn" type="button">只上传到 Bob 节点</button>
+            <div class="stage-status" id="bobStageStatus">尚未上传</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="orch-panel" style="margin-top:16px">
+        <h3>4 · 运行</h3>
+        <p class="hint">控制面只收到两个 stage_id。运行结束后显示交集基数、双方耗时和中继字节数；不返回任何交集元素。</p>
+        <div class="run-row">
+          <button class="primary" id="runBtn" type="button" disabled>开始两方双节点求交 →</button>
+          <button class="ghost" id="exportBtn" type="button" disabled>导出结果 JSON</button>
+          <span class="hint" id="runStatus">等待编排和双方暂存</span>
+        </div>
+        <div id="runError" class="stage-status bad hidden"></div>
+        <div id="resultPanel" class="hidden" style="margin-top:14px">
+          <div class="big-result"><strong id="intersectionValue">—</strong><span>交集基数 · cardinality only</span></div>
+          <div class="result-grid" id="resultGrid"></div>
+          <div class="checklist" id="privacyChecklist"></div>
+        </div>
+      </section>
+
+      <section class="orch-panel" style="margin-top:16px">
+        <h3>5 · 组件自检（8 组 × 100 条）</h3>
+        <p class="hint">在控制面本机回环运行，验证组件功能；它不证明跨机隐私，跨机请用上面的双节点运行。</p>
+        <div class="run-row">
+          <button class="ghost" id="selftestBtn" type="button">跑 8 组 × 100 条</button>
+          <span class="hint" id="selftestStatus">尚未运行</span>
+        </div>
+        <div class="selftest hidden" id="selftestPanel">
+          <div id="selftestSummary"></div>
+          <table><thead><tr><th>组</th><th>期望</th><th>结果</th><th>耗时</th><th>通信</th></tr></thead><tbody id="selftestBody"></tbody></table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/static/orchestrate.js"></script>
+</body>
+</html>

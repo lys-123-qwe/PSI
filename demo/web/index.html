@@ -25,7 +25,10 @@
         <button data-target="result"><i>4</i>结果</button>
         <button data-target="benchmark"><i>5</i>性能</button>
       </nav>
-      <a class="ghost ghost-small" href="/real" title="用三份真实文件跑三方门限求交">真实数据（三方文件）→</a>
+      <a class="ghost ghost-small" href="/component" title="查看可注册到平台的组件清单、版本和输入输出">平台组件</a>
+      <a class="ghost ghost-small" href="/node" title="本节点参与方上传页：只上传自己的集合">参与方上传</a>
+      <a class="ghost ghost-small" href="/real" title="Alice 和 Bob 各自上传，两方精确 PSI">真实数据（两方）→</a>
+      <a class="ghost ghost-small" href="/real3" title="用三份真实文件跑三方门限求交">三方门限（Qin-3）→</a>
       <div class="mode-pill" id="modePill">演示模式</div>
     </header>
 
@@ -41,7 +44,7 @@
             <div><strong>k</strong><span>交集数量门限</span></div>
           </div>
           <p class="hero-note">首屏数字出自 CCS '23 论文表 7.7（2^20、k=8000、32 线程 LAN、半诚实），不是本机实测；本机实测见第 5 步“性能”。</p>
-          <p class="hero-note mode-note">一次启动，两种模式都在：本页切换「演示模式 / 真实后端」；右上角「真实数据」用三份文件跑三方门限求交。后端不可用时自动停在演示模式。</p>
+          <p class="hero-note mode-note">一次启动，两种模式都在：本页切换「演示模式 / 真实后端」；右上角「两方求交」是 Alice/Bob 各自上传、调度台只拿 stage_id 的真实两方 PSI；「三方门限」用三份文件跑 Qin-3。后端不可用时自动停在演示模式。</p>
         </div>
         <div class="section-head">
           <h2>选择演示场景</h2>
@@ -315,10 +318,14 @@
                   <div class="panel-label">PAPER PATH · 2-PARTY</div>
                   <h3>完整 2^20 pTPSI 还差什么</h3>
                 </div>
-                <button class="ghost ghost-small" id="paperPathBtn" type="button">跑 GS / 刷新</button>
+                <div class="paper-path-actions">
+                  <button class="ghost ghost-small" id="paperPathBtn" type="button">刷新状态</button>
+                  <button class="ghost ghost-small" id="paperFcountBtn" type="button">跑 F-count</button>
+                  <button class="ghost ghost-small" id="paperPsiBtn" type="button">跑两方 PSI</button>
+                </div>
               </div>
               <div class="paper-path-stages" id="paperPathStages">正在检查论文路径…</div>
-              <p class="hint" id="paperPathNote">GS / F-count / PSI 分开标注；阶段耗时不能相加冒充论文 7.36s。</p>
+              <p class="hint" id="paperPathNote">GS / F-count / PSI 分开标注；两方 PSI 只返回交集基数，阶段耗时不能相加冒充论文 7.36s。</p>
             </div>
             <div class="bench-chart" id="benchChart"></div>
             <div class="bench-callout">2023 pTPSI 比旧 TPSI [20] 快约 <b>106×</b>，比旧拼车 [18] 快约 <b>765×</b>。<span>不同论文设置不同，仅作数量级参考。</span></div>
@@ -338,6 +345,16 @@
               <h3>Privacy-Preserving Matching for IoV Ride-Sharing</h3>
               <p>把门限 PSI 落到拼车：路线虚拟点、交集规模测试、恶意模型下的匹配。</p>
               <div class="paper-fact"><b>N ≤ 10 / n ≤ 16384</b><span>论文实验设置；当前后端建议先跑 2 方</span></div>
+            </div>
+            <div class="paper-subhead">后续路线对标 · 不属于当前交付</div>
+            <div class="paper-card reference">
+              <span class="paper-tag warn">两方 · 精确 · 非门限</span>
+              <h3>Blazing Fast PSI from Improved OKVS and Subfield VOLE</h3>
+              <p>百万级两方精确交集：用改进 OKVS 与 subfield VOLE 压低在线计算和通信，是性能与隐私升级的参考路线。</p>
+              <div class="paper-fact"><b>2^20 · fast：0.37s 单线程 / 0.16s 4 线程</b><span>论文口径，不是本机实测，也不是当前 Demo 成绩</span></div>
+              <div class="paper-fact"><b>通信 251n bit（fast）/ 157n bit（low-comm）</b><span>157n 属于低通信变体，耗时高于 fast，不能与 0.16s 组合阅读</span></div>
+              <div class="paper-fact"><b>论文环境</b><span>i7-9750H / 16GB / LAN / λ=40 / κ=128</span></div>
+              <p class="paper-caveat">两方精确 PSI，不含门限 k；不替换 Qin-3 三方概率门限后端，不能与本页 Qin-3 实测混比。</p>
             </div>
             <table class="bench-table" id="benchTable"></table>
           </div>

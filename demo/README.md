@@ -8,13 +8,17 @@
 ## 这套东西是什么
 
 - 5 屏 Web：场景选择 → 参数 → 运行 → 结果 → 性能。
-- 两种模式：
+- 运行模式（同一个服务同时提供）：
   - **演示模式（mock）**：不依赖后端，时间按 CCS '23 论文表 7.7 锚定；适合讲流程、讲门限翻转、做备份视频。
-  - **真实后端（live）**：在 Linux 上调用 `myPSI-Qin-3/bin/frontend`，解析真实阶段耗时和 `mIntersection's size`。这份 Qin-3 代码是**三方协议**：角色 1 监听 `MYPSI_PORT_BASE+12`、角色 2 监听 `MYPSI_PORT_BASE+13`、角色 0 同时连接两端；默认基址 1200 即 1212/1213，页面会自动切到“3 方”。同一台 Linux 可用不同 `PORT` + `MYPSI_PORT_BASE` 起多个实例。
+  - **单机真实**：在 Linux 上调用 `myPSI-Qin-3/bin/frontend`，三个角色在同一台机器上启动，用于对照和排障。
+  - **分布式真实 · 直传**：三个节点代理各跑一个角色，浏览器按角色把集合上传到各自节点，控制台只收 `staged_id`。
+  - **分布式真实 · 各方自传**：每位参与方打开自己节点的 `/node` 上传自己的文件，把 `staged_id` 交给控制台；最贴近“各方自持数据”的现场演示。
+  - **分布式真实 · 转发**：控制面临时接哈希再转发，仅用于浏览器无法直连节点的网络。
+  - Qin-3 是**三方协议**：角色 1 监听 `MYPSI_PORT_BASE+12`、角色 2 监听 `MYPSI_PORT_BASE+13`、角色 0 同时连接两端；默认基址 1200 即 1212/1213。分布式端口基址、节点配置和隐私边界见 `DISTRIBUTED.md`。
 - 数据准备有三种方式：
   - **自动生成**：填集合规模 `2^n`、门限 `k`、共同元素数 `c`；用于百万级性能演示，对应现有 C++ 后端的伪随机集合。
-  - **手动输入**：A/B 两方各填最多 200 条元素（每行一个，也支持逗号/空格分隔），由 Python 演示后端计算真实交集并做门限判断；用于现场讲清“双方各自有数据 + 交集够不够”。这是本地演示，不是密码学 PSI；真实 C++ 后端仍未接入任意集合/文件输入。
-  - **真实文件（三方，`/real`）**：A/B/C 各选一个文本文件，浏览器本地哈希后交给 Qin-3 真实协议；明文不出浏览器。见下面「真实数据」一节。
+  - **手动输入**：首页的 A/B 两方各填最多 200 条元素（每行一个，也支持逗号/空格分隔），由 Python 演示后端计算真实交集并做门限判断；用于现场讲清“双方各自有数据 + 交集够不够”。这是两方本地演示，不是密码学 PSI；三方真实文件请用 `/real3`。
+  - **真实文件（三方，`/real3`）**：A/B/C 各选一个文本文件，浏览器本地哈希后交给 Qin-3 真实协议；明文不出浏览器。见下面「真实数据」一节。
 - 运行页接真实进度：live 模式轮询 `/api/progress`，用后端 stdout 的阶段行驱动五步高亮；进度条、阶段 x/5、离线/份额/交集三段真实耗时都会实时显示。
 - 取消按钮会真的 kill 收发进程；失败时错误停在红色卡片，可展开原始错误。
 - `/api/run` 先校验参数（场景、`2^10..2^20`、门限范围，演示模式 2 方 / 真实后端 3 方），非法请求直接返回中文错误，不会先起进程再崩。
@@ -22,7 +26,7 @@
 - 结果页可“导出 JSON / 复制结论”，现场老师说“发我一份”时直接给文件或粘贴。
 - 性能页可读本机实测 `data/bench.json`；没有实测数据时明确显示“尚无本机实测”，不拿论文数字冒充。
 - 性能页支持“复制实测摘要 / 下载 bench.json”，现场被问“数据发我”时直接给结构化文件。
-- 完整 2^20 的 2-party 论文路径怎么接、还缺什么、怎么验收，见 `demo/PAPER_PATH.md`；当前只复现 GS 阶段，不把约 2.3s 的 GS 或 Qin-3 结果冒充论文 7.36s。
+- 完整 2^20 的 2-party 论文路径怎么接、还缺什么、怎么验收，见 `demo/PAPER_PATH.md`；当前 GS、MP-SPDZ 小规模 F-count 和两方精确 PSI 可分开实测，完整 2^20 优化管线仍未打通，不把阶段结果冒充论文 7.36s。
 - 运行失败的错误卡片支持“复制错误”，可把中文原因 + 原始堆栈直接发群里。
 - 页脚“部署自检”会显示服务地址、版本、启动时间、前端资源时间，并检查前端文件、Python、真实后端、bench 数据、数据目录和任务状态。
 - `/api/version`、`/api/selfcheck` 可在现场用 curl 快速核对；`--host 0.0.0.0` 时启动日志会打印可访问的 LAN 地址。
@@ -52,22 +56,23 @@ cd demo
 
 > GitHub Pages 只能托管静态文件，不能运行本项目的 `/api/*` 和真实协议；请在本机或服务器上启动 Python 服务。
 
-## 一次启动，两种模式
+## 一次启动，多种模式
 
-同一个 Python 服务同时提供两个入口，不需要分别启动：
+同一个 Python 服务同时提供多个入口，不需要分别启动：
 
 - `/`：首页，右上角可在“演示模式 / 真实后端”之间切换；
-- `/real`：三份真实文件的三方门限求交。
+- `/real3`：三份真实文件的三方门限求交；`/real` 是两方各自上传的求交页。
+- `/node`：每个节点自己的参与方上传页；参与方只上传自己的文件，页面只返回 `staged_id`。
 
 启动时会自动选择：本地 `MYPSI_BIN` 或 `PSI_REMOTE` / `remote-backend.txt` 中第一个可用的远程真实后端 → 首页默认进真实模式；不可用 → 首页默认演示模式。两种模式始终都能在页面上切换。
 
-Windows 本地没有 Linux ELF 时，把 `remote-backend.example.txt` 复制成 `remote-backend.txt` 并写入 Linux 服务地址，一行一个，按主到备排列（或设置分号分隔的 `PSI_REMOTE`），即可把真实协议请求转发到服务器。主后端连接失败会自动尝试下一个；全部不可达时只影响真实模式，演示模式仍可用，`/real` 顶部会给出可点击的服务器地址。
+Windows 本地没有 Linux ELF 时，把 `remote-backend.example.txt` 复制成 `remote-backend.txt` 并写入 Linux 服务地址，一行一个，按主到备排列（或设置分号分隔的 `PSI_REMOTE`），即可把真实协议请求转发到服务器。主后端连接失败会自动尝试下一个；全部不可达时只影响真实模式，演示模式仍可用，`/real3` 顶部会给出可点击的服务器地址。
 
-如果要让两台 Linux（或导师同一台 Linux 上的两个实例）互为主备，见 `BACKENDS.md`：每台 Windows 按“自己优先”写两行，页面会显示主/备状态点，主实例没启动时自动切到备用。
+如果要让两台 Linux（或导师同一台 Linux 上的两个实例）互为主备，见 `BACKENDS.md`：每台 Windows 按“自己优先”写两行，页面会显示主/备状态点，主实例没启动时自动切到备用。需要真实跨机通信时，按 `DISTRIBUTED.md` 配置三个角色和节点代理。
 
-## 真实数据（三方，`/real`）
+## 真实数据（三方，`/real3`）
 
-打开 `http://<服务器>:8787/real`，或从首页右上角「真实数据（三方文件）→」进入。它与首页由同一个服务进程提供。
+打开 `http://<服务器>:8787/real3`，或从首页右上角「真实数据（三方文件）→」进入。它与首页由同一个服务进程提供。
 
 - 三方各选一个 `.txt/.csv`，每行一个元素（CSV 请先抽成一列）；A 方是接收方，B/C 是发送方。
 - 样例区提供「载入样例并演示通过（k=200）」和「载入样例并演示拒绝（k=400）」：自动下载当前场景 A/B/C = 1,200/1,000/800 行样例（共同 300 条）、设置门限并启动真实三方协议，适合现场一键复现通过/⊥。
@@ -104,7 +109,7 @@ Windows 本地 IDEA 不能直接执行服务器上的 Linux ELF。`MYPSI_BIN` �
 2. 主机填 `<服务器用户>@<服务器IP>`，选择 SSH Key 或密码认证。
 3. 打开服务器上的项目目录，例如 `/path/to/psidemo`。
 4. 选择运行配置 **PSI Demo Server (Linux - Real A 8787)**（或 B 8788），点绿色三角。
-5. 打开 `http://<服务器IP>:8787/real`。
+5. 打开 `http://<服务器IP>:8787/real3`。
 
 Linux 运行配置 A 为：
 
@@ -211,7 +216,7 @@ python3 server/app.py --host 0.0.0.0 --port 8787
 - 论文 Table VI/VII 是 Improved MP-TPSI、`t=0.2n`，Setup 占 26–860s；当前二进制的离线阶段只有 0.07–0.35s，耗时结构更接近 Table IV/V（MP-TPSI），不要拿 VI/VII 直接对比。
 - 这篇论文最大规模到 `n=16384`（N=3, LAN, 415.04s）；页面上的 `2^20 / 7.36s` 是 CCS '23 pTPSI 的口径，不是这篇 IoV 论文的数据。
 
-运行中点“取消（真实终止后端）”会调用 `POST /api/cancel`，服务端直接 kill sender/receiver；不会把进程留在后台占端口。运行失败时错误会停在运行页的红色卡片里，可展开原始错误并截图汇报。
+运行中点“取消（真实终止后端）”会调用 `POST /api/cancel`，服务端直接 kill sender/receiver；不会把进程留在后台占端口。运行失败时错误会停在运行页的红色卡片里，可展开原始错误并截图留档。
 
 ## 让“未达到门限”也能真实演示（推荐）
 
@@ -391,17 +396,79 @@ GET  /api/bench       # 读 data/bench.json（本机实测）
  "scope": "仅 GS 阶段；完整 pTPSI 还需 F-count/SPDZ 与 PSI"}
 ```
 
-该数字是 **GS 阶段**，不是完整 pTPSI；完整 7.36s 还需要 F-count/SPDZ 计数和 OPRF PSI。二进制默认在 `~/psi-demo/paper-gs/gs20`，可用 `PAPER_GS_BIN` 覆盖。
+该数字是 **GS 阶段**，不是完整 pTPSI；完整 7.36s 还需要 2^20 F-count 优化管线和 OPRF PSI。二进制默认在 `~/psi-demo/paper-gs/gs20`，可用 `PAPER_GS_BIN` 覆盖。
 
 ### 论文完整路径状态（GS / F-count / PSI）
 
 性能页新增“完整 2^20 pTPSI 还差什么”卡片，调用：
 
 - `GET /api/paper-path`：只查状态，不跑重任务；
-- `GET /api/paper-path?run=1`：跑一次官方 GS，并把 GS 标成 `measured`；
-- Windows 本地服务配置了 `PSI_REMOTE` 时，这两个请求会自动转发到 Linux 服务器。
+- `GET /api/paper-path?stage=gs` 或 `POST /api/paper-path/run {"stage":"gs"}`：跑一次官方 GS；
+- `POST /api/paper-path/run {"stage":"fcount","rounds":12,"target":10}`：跑一次 MP-SPDZ F-count；
+- `POST /api/paper-path/run {"stage":"psi","n":1048576,"threads":32}`：跑一次两方精确 PSI；
+- `POST /api/paper-path/run {"stage":"all"}`：依次跑 GS、F-count 和 PSI；
+- Windows 本地服务配置了 `PSI_REMOTE` 时，这些请求会自动转发到 Linux 服务器；只想验证本机路径时设置 `PSI_REMOTE_DISABLE=1`。
+  本机若已有 GS/PSI 二进制，则优先本机运行，不再转发。
 
-页面会把三个阶段分开标注：`GS`（可实测）、`F∩-count`（官方 mpc 已就位、未接 GS 输出）、`PSI`（官方仓库未提供）。只有三阶段都 `measured` 才可能出现 `local_total_s`；否则显示“未打通”，不会把 2.3s 和 1.6s 相加冒充 7.36s。详细接入步骤见 `demo/PAPER_PATH.md`。
+页面会把三个阶段分开标注：`GS`（可实测）、`F∩-count`（MP-SPDZ 小规模参数化电路，或外部优化 runner）、`PSI`（两方精确 PSI 在线阶段，可实测交集基数）。只有三阶段都 `measured` 才可能出现 `local_total_s`；否则显示“未打通”，不会把 2.3s 和 1.6s 相加冒充 7.36s。详细接入步骤见 `demo/PAPER_PATH.md`。
+
+### MP-SPDZ F-count 实测
+
+内置电路在 `demo/thirdparty/ptpsi-ccs23/fcount/`：修正官方 `F-count-SPDZ.mpc`
+的空索引和硬编码，把 `ROUNDS / MAX_SET / TARGET` 参数化。它按 GS 桶结构
+计数，适合 12–64 轮的小规模验证，**不是论文 2^20 的优化实现**。
+
+```bash
+export PAPER_MP_SPDZ_DIR="$HOME/TPSST/MP-SPDZ"
+bash demo/scripts/build_mp_spdz_fcount.sh
+# 或手动：
+make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) compile.py emulate.x
+export PAPER_FCOUNT_PROTOCOL=emulate   # 真实两方进程改成 semi2k
+```
+
+电路用 `-R 128` 编译。`emulate.x` 是单进程明文模拟，运行器会把两方桶合并到
+`Input-P0-0`；它只验证电路，不含网络。要跑真实两方进程：
+
+```bash
+make -C "$PAPER_MP_SPDZ_DIR" -j$(nproc) semi2k-party.x
+bash "$PAPER_MP_SPDZ_DIR/Scripts/setup-ssl.sh" 2
+export PAPER_FCOUNT_PROTOCOL=semi2k
+```
+
+页面按钮“跑 F-count”调用
+`POST /api/paper-path/run {"stage":"fcount"}`。样例预期
+`count=12`、`target=10`、`compare=true`；失败停在 `failed`，不会回退到
+论文 `1.62s`。如果服务器已有 2^20 优化管线，把 `PAPER_FCOUNT_RUNNER`
+指向它即可，不需要改页面或协议。
+
+### 两方精确 PSI 实测（BlazingFastPSI）
+
+PSI 阶段使用上游 `BlazingFastPSI` 固定提交 `e5eef38457c8df06cadb1988123a2b5976fd5af6`，补丁只增加文件输入和 JSON 输出，不改协议。Linux 上构建：
+
+```bash
+bash demo/scripts/build_blazingfast_psi.sh
+export PAPER_PSI_ALICE_BIN="$HOME/psi-demo/paper-psi/blazingfast/src/alice"
+```
+
+未设置 `PAPER_PSI_ALICE_BIN` 时默认使用上面的路径；也可以用 `PAPER_PSI_RUNNER` 指向自定义运行器。`PAPER_PSI_N` 控制页面按钮默认生成的集合规模（默认 `2^20`，小机器可设 `65536` 做冒烟）。这条路径**只返回交集基数，不返回交集元素**，是两方、精确、半诚实 PSI，不是 Qin-3 三方门限协议；不要把它和 Qin-3 或论文 7.36s 混说。详见 `demo/thirdparty/blazingfast-psi/README.md`。
+
+### 两方双节点（Alice / Bob 各持数据）
+
+`/psi2p` 是两方专用页面：Alice 和 Bob 各自打开自己节点上的 `/psi2p/node?role=alice|bob` 上传，
+把自己的 `stage_id` 填到调度台即可运行；调度台只保存 `stage_id`、条数和交集基数。
+`/orchestrate` 仍保留为可拖拽编排的单人联调页。
+Alice/Bob 的上传按钮只请求各自节点，控制面只拿 `stage_id`；传输可选 P2P 直连或盲转发中继
+（中继只转发协议字节，`plaintext_inspected=false`）。接口、启动、端口和排错见
+`demo/PSI2P_DEPLOY.md`。这条路径只返回交集基数，不返回交集元素，也没有门限。
+### 两方精确 PSI 论文对标（Blazing Fast PSI）
+
+性能页另有一张只读的橙色参考卡，数据来自论文 `Blazing Fast PSI from Improved OKVS and Subfield VOLE`：
+
+- `2^20` fast 变体在线时间：`0.37s`（单线程）/ `0.16s`（4 线程）；
+- 通信量：`251n bit`（fast）/ `157n bit`（low-comm）；`157n` 的耗时高于 fast，不能和 `0.16s` 组合阅读；
+- 论文环境：i7-9750H、16GB、LAN、λ=40、κ=128。
+
+这张卡只作**论文口径**对标：它是两方精确 PSI，没有门限 `k`，也不是本机实测，不能替换 Qin-3 三方概率门限后端，不能和本页 Qin-3 实测混比。
 
 ## 现场演示的 3 分钟脚本
 
@@ -414,8 +481,8 @@ GET  /api/bench       # 读 data/bench.json（本机实测）
 
 ## 现在还不能做什么
 
-- 当前真实后端是 Qin-3 三方协议（角色 0/1/2）；5 方、10 方仍是远期目标，需要先在 Linux 上跑通多进程/多端口。
-- 当前二进制最大 `2^17`；`2^18..2^20` 是论文基准，页面会明确标注“演示模拟”。
-- 真实文件模式已通过 `0002-real-data-input.patch` 支持哈希输入输出；浏览器负责把明文转成 32 位十六进制哈希，单方仍受 `2^17` 限制。生产环境要把裸 SHA-256 换成 OPRF/加盐哈希。
+- 当前真实后端有两条：Qin-3 三方门限（角色 0/1/2）和两方 BlazingFastPSI 双节点；5 方、10 方仍是远期目标。
+- 默认运营上限是 `2^17`（131,072 条/方），可用 `PSI_MAX_ITEMS` 配置到 `2^20`；`2^18..2^20` 同时也是论文基准，页面会区分“本机实测”和“论文口径”。
+- 真实文件模式已通过 `0002-real-data-input.patch` 支持哈希输入输出；浏览器负责把明文转成 32 位十六进制哈希，单方受 `PSI_MAX_ITEMS` 限制。生产环境要把裸 SHA-256 换成 OPRF/加盐哈希。
 - 页面上的“手动输入”只调用 Python 演示后端做集合求交，不代表真实 C++ PSI 已支持任意文件/名单；现场不要把本地求交耗时说成协议耗时。
 - 不接真实个人信息；所有数据为合成/演示数据。

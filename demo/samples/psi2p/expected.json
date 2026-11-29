@@ -1,0 +1,79 @@
+{
+  "schema": "psi2p-testdata/v1",
+  "generator": "demo/scripts/generate_psi2p_testdata.py",
+  "note": "两方精确 PSI 没有门限 k；这里只核对交集基数。",
+  "groups": [
+    {
+      "folder": "01_quick_100",
+      "mode": "raw",
+      "alice_unique": 100,
+      "bob_unique": 100,
+      "expected_intersection": 50,
+      "bytes": {
+        "alice": 700,
+        "bob": 700
+      },
+      "note": "最小演示集：10 秒内跑完，适合第一次核对链路。"
+    },
+    {
+      "folder": "02_business_phone_5000",
+      "mode": "sha256_u32",
+      "alice_unique": 5000,
+      "bob_unique": 5000,
+      "expected_intersection": 1200,
+      "bytes": {
+        "alice": 60000,
+        "bob": 60000
+      },
+      "note": "手机号不是 32 位整数，上传页应选“自动判断”或“SHA-256 → 32 bit”。"
+    },
+    {
+      "folder": "03_zero_intersection",
+      "mode": "raw",
+      "alice_unique": 500,
+      "bob_unique": 500,
+      "expected_intersection": 0,
+      "bytes": {
+        "alice": 3500,
+        "bob": 3500
+      },
+      "note": "验证“交集为 0”时页面显示 0，而不是报错或空白。"
+    },
+    {
+      "folder": "04_messy_dedupe",
+      "mode": "raw",
+      "alice_unique": 40,
+      "bob_unique": 40,
+      "expected_intersection": 30,
+      "bytes": {
+        "alice": 642,
+        "bob": 366
+      },
+      "note": "含空行、# 注释、前后空格、重复行；Bob 文件故意用 CRLF。"
+    },
+    {
+      "folder": "05_scale_100k",
+      "mode": "raw",
+      "alice_unique": 100000,
+      "bob_unique": 100000,
+      "expected_intersection": 25000,
+      "bytes": {
+        "alice": 1000000,
+        "bob": 1000000
+      },
+      "note": "10 万级联调；协议启动开销占主导，耗时不随 100 条线性增长。"
+    },
+    {
+      "folder": "06_error_cases",
+      "mode": "raw",
+      "alice_unique": 0,
+      "bob_unique": 2,
+      "expected_intersection": null,
+      "bytes": {
+        "empty": 0,
+        "bad_int": 27
+      },
+      "note": "empty.txt 应报“集合为空”；bad_int.txt 选“按整数原值”应报第 2 行不是整数。"
+    }
+  ]
+}

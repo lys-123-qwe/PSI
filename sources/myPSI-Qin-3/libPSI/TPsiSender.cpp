@@ -45,23 +45,18 @@
 #include <fcntl.h>
 #include <sys/poll.h>
 #include<time.h>
+#include "PsiNet.h"
 using namespace std;
 using namespace NTL;
 
 static int psiPortBase()
 {
-    static int base = []() {
-        const char* value = getenv("MYPSI_PORT_BASE");
-        int parsed = value ? atoi(value) : 1200;
-        if (parsed < 1024 || parsed > 64000) parsed = 1200;
-        return parsed;
-    }();
-    return base;
+    return psi_net::portBase();
 }
 
 static string psiEndpoint(int offset)
 {
-    return "localhost:" + to_string(psiPortBase() + offset);
+    return psi_net::endpoint(offset);
 }
 //#include "ShamirSSScheme.h"
 
@@ -186,7 +181,7 @@ namespace osuCrypto
     void TPsiSender::clientSend(unsigned char* data, int port) {
         int sockClient = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in addrSrv;
-        addrSrv.sin_addr.s_addr = inet_addr("127.0.0.1");
+        addrSrv.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(psi_net::genericPeerHost()).c_str());
         addrSrv.sin_family = AF_INET;
         addrSrv.sin_port = htons(port);
         connect(sockClient, (const struct sockaddr*)&addrSrv, sizeof(struct sockaddr_in));
@@ -204,7 +199,7 @@ namespace osuCrypto
         int arrayConnSock[BACKLOG] = { 0 }; // 这个初始化并不好，但其实无大碍
         sockaddr_in addr;
         memset(&addr, 0, sizeof(addr));
-        inet_aton("0.0.0.0", &addr.sin_addr);
+        addr.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(psi_net::bindHost()).c_str());
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
 
@@ -639,12 +634,16 @@ namespace osuCrypto
 
             
             // 接收
+            std::cout << "PSI_CONNECT role=" << flag << " offset=113 endpoint=" << psiEndpoint(113) << std::endl;
+            std::cout.flush();
             Channel recverChl1 = Session(ios1, psiEndpoint(113), SessionMode::Client).addChannel();
             auto recvDone = recverChl1.asyncRecv((u8*)recvGBF.data(), recvGBF.size() * sizeof(block));
             recvDone.get();
             std::cout << "this is recvGBF" << recvGBF[0] << std::endl;
  
             // 发送
+            std::cout << "PSI_LISTEN role=" << flag << " offset=112 endpoint=" << psiEndpoint(112) << std::endl;
+            std::cout.flush();
             Channel senderChl1 = Session(ios1, psiEndpoint(112), SessionMode::Server).addChannel();
             senderChl1.asyncSend(std::move(garbledBF2));
            
@@ -657,6 +656,8 @@ namespace osuCrypto
         {
  
             IOService ios2;
+            std::cout << "PSI_LISTEN role=" << flag << " offset=113 endpoint=" << psiEndpoint(113) << std::endl;
+            std::cout.flush();
             Channel senderChl2 = Session(ios2, psiEndpoint(113), SessionMode::Server).addChannel();
             std::vector<std::array<block, 2>> sendGBFP2(mBfBitCount);
             for (u64 i = 0; i < mBfBitCount; i++)
@@ -711,6 +712,8 @@ namespace osuCrypto
         if (flag == 1)
         {
 
+            std::cout << "PSI_LISTEN role=" << flag << " offset=12 endpoint=" << psiEndpoint(12) << std::endl;
+            std::cout.flush();
             senderChl = Session(ios, psiEndpoint(12), SessionMode::Server).addChannel();
             // Choose which messages should be sent.
             //sendMessages[0] = { toBlock(21), toBlock(19) };
@@ -732,6 +735,8 @@ namespace osuCrypto
         }
         else
         {
+            std::cout << "PSI_LISTEN role=" << flag << " offset=13 endpoint=" << psiEndpoint(13) << std::endl;
+            std::cout.flush();
             senderChl = Session(ios, psiEndpoint(13), SessionMode::Server).addChannel();
             for (u64 i = 0; i < mBfBitCount; i++)
             {
@@ -961,6 +966,8 @@ namespace osuCrypto
             //clientSend(szSendBuf, 8888);
             //serverRecv(8889);
             IOService ios2;
+            std::cout << "PSI_LISTEN role=" << flag << " offset=113 endpoint=" << psiEndpoint(113) << std::endl;
+            std::cout.flush();
             Channel senderChl2 = Session(ios2, psiEndpoint(113), SessionMode::Server).addChannel();
             senderChl2.asyncSend(std::move(garbledBF1));
             //std::vector<std::array<block, 2>> sendGBFP2(mBfBitCount);
@@ -983,6 +990,8 @@ namespace osuCrypto
             {
                 newBF[i] = 1;
             }*/
+            std::cout << "PSI_CONNECT role=" << flag << " offset=112 endpoint=" << psiEndpoint(112) << std::endl;
+            std::cout.flush();
             Channel recverChl2 = Session(ios2, psiEndpoint(112), SessionMode::Client).addChannel();
             auto recvDone = recverChl2.asyncRecv((u8*)recvGBF.data(), recvGBF.size() * sizeof(block));
             recvDone.get();
@@ -1015,6 +1024,8 @@ namespace osuCrypto
         if (flag == 1)
         {
 
+            std::cout << "PSI_LISTEN role=" << flag << " offset=12 endpoint=" << psiEndpoint(12) << std::endl;
+            std::cout.flush();
             senderChl = Session(ios, psiEndpoint(12), SessionMode::Server).addChannel();
             // Choose which messages should be sent.
 
@@ -1025,6 +1036,8 @@ namespace osuCrypto
         }
         else
         {
+            std::cout << "PSI_LISTEN role=" << flag << " offset=13 endpoint=" << psiEndpoint(13) << std::endl;
+            std::cout.flush();
             senderChl = Session(ios, psiEndpoint(13), SessionMode::Server).addChannel();
             for (u64 i = 0; i < mBfBitCount; i++)
             {

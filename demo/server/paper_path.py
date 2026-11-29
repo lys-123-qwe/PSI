@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import paper_fcount
+import paper_psi
 from paper import binary_path as gs_binary, run_paper_gs
 
 PAPER_TOTAL_S = 7.36
@@ -21,19 +23,15 @@ PAPER_PSI_S = round(PAPER_TOTAL_S - PAPER_PSIZE_TEST_S, 2)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-FCOUNT_SOURCE = os.path.join(ROOT, "thirdparty", "ptpsi-ccs23", "F-count-SPDZ.mpc")
-
-
-def _mp_spdz_dir() -> str:
-    return os.environ.get("PAPER_MP_SPDZ_DIR", os.path.expanduser("~/TPSST/MP-SPDZ"))
-
-
-def _fcount_mpc() -> str:
-    return os.environ.get("PAPER_FCOUNT_MPC", FCOUNT_SOURCE)
 
 
 def _psi_bin() -> str:
-    return os.environ.get("PAPER_PSI_BIN", "")
+    return os.environ.get("PAPER_PSI_BIN", paper_psi.alice_path())
+
+
+def local_ready() -> bool:
+    """True when this host has at least one paper-stage binary to run locally."""
+    return paper_psi.available() or paper_fcount.available() or os.path.isfile(gs_binary())
 
 
 def _stage(stage_id: str, name: str, status: str, scope: str, paper_s: float | None,
@@ -54,16 +52,23 @@ def _stage(stage_id: str, name: str, status: str, scope: str, paper_s: float | N
     return payload
 
 
-def status(run_gs: bool = False) -> dict[str, Any]:
+def status(run_gs: bool = False, run_psi: bool = False,
+           psi_n: int | None = None,
+           psi_threads: int | None = None,
+           run_fcount: bool = False,
+           fcount_n: int | None = None,
+           fcount_rounds: int | None = None,
+           fcount_target: int | None = None,
+           fcount_max_set: int | None = None,
+           fcount_samples: list[str] | None = None) -> dict[str, Any]:
     """Return the paper-path stage table without pretending stages are wired."""
     gs_path = gs_binary()
     gs_ok = os.path.isfile(gs_path)
-    mpc_path = _fcount_mpc()
-    mpc_ok = os.path.isfile(mpc_path)
-    mp_spdz = _mp_spdz_dir()
-    mp_spdz_ok = os.path.isdir(mp_spdz)
+    fcount_info = paper_fcount.info()
+    fcount_ok = bool(fcount_info.get("available"))
     psi_path = _psi_bin()
-    psi_ok = bool(psi_path) and os.path.isfile(psi_path)
+    psi_ok = paper_psi.available()
+    psi_info = paper_psi.info()
 
     gs_stage = _stage(
         "gs",
@@ -98,36 +103,129 @@ def status(run_gs: bool = False) -> dict[str, Any]:
     fcount_stage = _stage(
         "fcount",
         "F∩-count（MP-SPDZ）",
-        "not_integrated" if mpc_ok else "unavailable",
-        "未接 GS 输出；官方 mpc 是固定小样例",
+        "available" if fcount_ok else "unavailable",
+        fcount_info.get("scope") or "MP-SPDZ 两方 F-count",
         PAPER_FCOUNT_S,
-        engine=mp_spdz,
+        engine="%s / %s" % (fcount_info.get("runner"), fcount_info.get("mp_spdz")),
         hint=(
-            "官方 F-count-SPDZ.mpc 已就位；还缺 GS→MP-SPDZ 的输入生成器和参数化。"
-            if mpc_ok else
-            "未找到 F-count-SPDZ.mpc；请从官方 Frankhtu/pTPSI 仓库取回。"
+            "" if fcount_ok else
+            (fcount_info.get("hint") or
+             "在 Linux 上构建 MP-SPDZ 的 compile.py / emulate.x，"
+             "并设置 PAPER_MP_SPDZ_DIR。")
         ),
-        mpc_path=mpc_path,
-        runtime_ready=mp_spdz_ok,
+        mpc_path=fcount_info.get("mpc"),
+        runtime_ready=fcount_info.get("runtime_ready"),
+        runner=fcount_info.get("runner"),
+        mode=fcount_info.get("mode"),
     )
+    if run_fcount and fcount_ok:
+        try:
+            measured = paper_fcount.run(
+                n=fcount_n,
+                rounds=fcount_rounds,
+                target=fcount_target,
+                max_set=fcount_max_set,
+                samples=fcount_samples,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface the exact failure to the UI
+            fcount_stage.update(status="failed", error=str(exc))
+        else:
+            if measured.get("ok"):
+                fcount_stage.update(
+                    status="measured",
+                    local_s=measured.get("elapsed_s"),
+                    wall_s=measured.get("wall_s"),
+                    count=measured.get("count"),
+                    count_revealed=measured.get("count_revealed"),
+                    target=measured.get("target"),
+                    compare=measured.get("compare"),
+                    rounds=measured.get("rounds"),
+                    n=measured.get("n"),
+                    input_a=measured.get("input_a"),
+                    input_b=measured.get("input_b"),
+                    expected_count=measured.get("expected_count"),
+                    matches_expected=measured.get("matches_expected"),
+                    max_set=measured.get("max_set"),
+                    mode=measured.get("mode") or fcount_stage.get("mode"),
+                    scope=measured.get("scope") or fcount_stage.get("scope"),
+                    note=measured.get("note"),
+                )
+            else:
+                fcount_stage.update(
+                    status="failed",
+                    error=measured.get("error") or "F-count 未返回结果",
+                    hint=measured.get("hint") or fcount_stage.get("hint", ""),
+                )
 
     psi_stage = _stage(
         "psi",
-        "最终 PSI（论文 [16]）",
-        "not_integrated" if psi_ok else "unavailable",
-        "官方 pTPSI 仓库未提供 PSI 阶段",
+        "最终 PSI（两方精确 PSI）",
+        "available" if psi_ok else "unavailable",
+        "BlazingFastPSI 在线阶段；只返回交集基数，不返回元素",
         PAPER_PSI_S,
-        engine=psi_path,
+        engine="%s / %s" % (psi_info.get("runner"), psi_path),
         hint=(
-            "" if psi_ok else
-            "设置 PAPER_PSI_BIN；需接 2-party OPRF PSI（论文 [16] 或明确标注的兼容实现）。"
+            ""
+            if psi_ok else
+            (psi_info.get("hint") or
+             "在 Linux 上运行 demo/scripts/build_blazingfast_psi.sh，"
+             "或设置 PAPER_PSI_ALICE_BIN / PAPER_PSI_RUNNER。")
         ),
+        protocol=psi_info.get("protocol"),
+        security=psi_info.get("security"),
+        result_scope=psi_info.get("result_scope"),
+        commit=psi_info.get("commit"),
     )
+    if run_psi and psi_ok:
+        try:
+            measured = paper_psi.run(
+                n=psi_n,
+                threads=psi_threads,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface the exact failure to the UI
+            psi_stage.update(status="failed", error=str(exc))
+        else:
+            if measured.get("ok"):
+                psi_stage.update(
+                    status="measured",
+                    local_s=measured.get("elapsed_s"),
+                    wall_s=measured.get("wall_s"),
+                    runner_wall_s=measured.get("runner_wall_s"),
+                    n=measured.get("n"),
+                    input_a=measured.get("input_a"),
+                    input_b=measured.get("input_b"),
+                    intersection=measured.get("intersection"),
+                    expected_intersection=measured.get("expected_intersection"),
+                    matches_expected=measured.get("matches_expected"),
+                    communication_mb=measured.get("communication_mb"),
+                    threads=measured.get("threads"),
+                    generated_inputs=measured.get("generated_inputs"),
+                    note=measured.get("note"),
+                )
+            else:
+                psi_stage.update(
+                    status="failed",
+                    error=measured.get("error") or "两方 PSI 未返回结果",
+                    hint=measured.get("hint") or psi_stage.get("hint", ""),
+                )
 
     stages = [gs_stage, fcount_stage, psi_stage]
     measured = [item for item in stages if item["status"] == "measured"]
+    measured_ids = [item["id"] for item in measured]
     complete = all(item["status"] == "measured" for item in stages)
     local_total = round(sum(float(item.get("local_s") or 0.0) for item in stages), 2) if complete else None
+    if complete:
+        verdict = "三个阶段均已实测；仍需核对线程数、网络与安全模型后才能与论文横比。"
+    elif measured_ids == ["psi"]:
+        verdict = "两方 PSI 阶段已实测；GS / F-count 尚未全部实测，完整 7.36s 仍未打通。"
+    elif "fcount" in measured_ids and "psi" in measured_ids:
+        verdict = "F-count 与两方 PSI 已实测；GS 尚未实测，完整 7.36s 仍未打通。"
+    elif "fcount" in measured_ids:
+        verdict = "F-count 阶段已实测（MP-SPDZ 小规模/外部管线）；GS / PSI 尚未全部实测，完整 7.36s 仍未打通。"
+    elif "gs" in measured_ids:
+        verdict = "GS 阶段已实测；F-count / PSI 尚未实测，完整 7.36s 仍未打通。"
+    else:
+        verdict = "当前未复现完整 2^20 pTPSI；GS / F-count / PSI 分开标注，不能把阶段耗时相加冒充 7.36s。"
     return {
         "mode": "paper-2party",
         "n_log": 20,
@@ -140,10 +238,6 @@ def status(run_gs: bool = False) -> dict[str, Any]:
         "comparable": bool(complete),
         "measured_stages": [item["id"] for item in measured],
         "stages": stages,
-        "verdict": (
-            "三个阶段均已实测；仍需核对线程数、网络与安全模型后才能与论文横比。"
-            if complete else
-            "当前未复现完整 2^20 pTPSI；GS / F-count / PSI 分开标注，不能把阶段耗时相加冒充 7.36s。"
-        ),
+        "verdict": verdict,
         "doc": os.path.join(ROOT, "PAPER_PATH.md"),
     }

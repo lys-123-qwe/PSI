@@ -1130,6 +1130,7 @@ async function runPaperBench() {
     box.innerHTML = `<b>2^20 GS 阶段：${Number(payload.gs_s).toFixed(2)}s</b>
       <span>官方 gs.cpp，${fmt(payload.n)} 元素 / ${fmt(payload.rounds)} 轮 / ${payload.threads} 线程；端到端 ${Number(payload.wall_s).toFixed(2)}s。</span>
       <span>论文 pSize-Test 为 ${Number(payload.paper_gs_test_s).toFixed(2)}s，完整 pTPSI 为 ${Number(payload.paper_total_s).toFixed(2)}s；本结果只跑 GS 阶段，不含 F-count/SPDZ 与 PSI，不能当作完整协议成绩。</span>`;
+    loadPaperPath(false);
     toast("官方 GS 基准已完成");
   } catch (error) {
     box.classList.add("warn");
@@ -1149,15 +1150,30 @@ function paperPathStatusLabel(status) {
   }[status] || status || "未知";
 }
 
-async function loadPaperPath(runGs = false) {
+async function loadPaperPath(mode = false) {
   const box = $("paperPathStages");
   const btn = $("paperPathBtn");
+  const fcountBtn = $("paperFcountBtn");
+  const psiBtn = $("paperPsiBtn");
   const note = $("paperPathNote");
   if (!box || !note) return;
+  const stage = mode === true ? "gs" : (typeof mode === "string" ? mode : "");
   if (btn) btn.disabled = true;
-  box.textContent = runGs ? "正在跑官方 GS 2^20…" : "正在检查论文路径…";
+  if (fcountBtn) fcountBtn.disabled = true;
+  if (psiBtn) psiBtn.disabled = true;
+  box.textContent = stage === "fcount"
+    ? "正在生成 GS 风格桶并运行 MP-SPDZ F-count…"
+    : (stage === "psi"
+      ? "正在生成 2^20 输入并运行两方 PSI（只返回交集基数）…"
+      : (stage === "gs" ? "正在跑官方 GS 2^20…" : "正在检查论文路径…"));
   try {
-    const response = await fetch(`/api/paper-path${runGs ? "?run=1" : ""}`, { cache: "no-store" });
+    const response = stage
+      ? await fetch("/api/paper-path/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage }),
+      })
+      : await fetch("/api/paper-path", { cache: "no-store" });
     const payload = await response.json();
     if (payload.error) {
       box.innerHTML = `<div class="paper-path-row"><span class="stage-name">论文路径不可用<span class="stage-meta">${escapeHtml(payload.error)}</span></span><span class="paper-path-status unavailable">错误</span></div>`;
@@ -1175,8 +1191,21 @@ async function loadPaperPath(runGs = false) {
       const scope = stage.scope ? ` · ${stage.scope}` : "";
       const engine = stage.engine ? ` · ${stage.engine}` : "";
       const hint = stage.hint ? `<span class="stage-meta">${escapeHtml(stage.hint)}</span>` : "";
+      const intersection = stage.intersection == null
+        ? ""
+        : ` · 交集 ${fmt(stage.intersection)}${stage.expected_intersection == null ? "" : ` / 预期 ${fmt(stage.expected_intersection)}`}`;
+      const comm = stage.communication_mb == null ? "" : ` · 通信 ${Number(stage.communication_mb).toFixed(1)} MB`;
+      const fcount = stage.id !== "fcount"
+        ? ""
+        : (stage.count == null
+          ? (stage.compare == null
+            ? " · 计数未公开"
+            : ` · 门限 ${fmt(stage.target)} · ${stage.compare ? "通过" : "拒绝"} · 计数未公开`
+              + (stage.expected_count == null ? "" : `（仅本地参考 ${fmt(stage.expected_count)}）`))
+          : ` · 命中 ${fmt(stage.count)} / ${fmt(stage.rounds)} 轮 · 门限 ${fmt(stage.target)} · ${stage.compare ? "通过" : "拒绝"}`
+            + (stage.expected_count == null ? "" : ` · 明文预期 ${fmt(stage.expected_count)}`));
       return `<div class="paper-path-row" title="${escapeHtml(stage.hint || "")}">
-        <span class="stage-name">${escapeHtml(stage.name)}<span class="stage-meta">本机 ${local} · 论文 ${paper}${escapeHtml(scope)}${escapeHtml(engine)}</span>${hint}</span>
+        <span class="stage-name">${escapeHtml(stage.name)}<span class="stage-meta">本机 ${local} · 论文 ${paper}${escapeHtml(scope)}${escapeHtml(intersection)}${escapeHtml(fcount)}${escapeHtml(comm)}${escapeHtml(engine)}</span>${hint}</span>
         <span class="paper-path-status ${escapeHtml(stage.status)}">${paperPathStatusLabel(stage.status)}</span>
       </div>`;
     }).join("");
@@ -1187,12 +1216,15 @@ async function loadPaperPath(runGs = false) {
     note.textContent = "演示模式不受影响；真实路径需要 Linux + GS/MP-SPDZ/PSI。";
   } finally {
     if (btn) btn.disabled = false;
+    if (fcountBtn) fcountBtn.disabled = false;
+    if (psiBtn) psiBtn.disabled = false;
   }
 }
 
 function benchmarkSummary(bench) {
   const lines = ["【PSI 性能页摘要】"];
   lines.push("论文口径：2^20 / k=8000，在线 7.36s（半诚实）、9.74s（恶意）；CCS '23 表 7.7/7.8，LAN、32 线程。");
+  lines.push("两方精确 PSI 参考：Blazing Fast PSI 论文口径 2^20 的 fast 变体为 0.37s（单线程）/ 0.16s（4 线程），通信 251n bit；low-comm 变体通信 157n bit 但耗时更高。它是两方精确 PSI，不是当前 Qin-3 三方门限后端，不能混比。");
   if (bench && bench.available) {
     const cpu = bench.cpu ? ` · ${bench.cpu}` : "";
     const label = benchLabel(bench);
@@ -1487,7 +1519,13 @@ function bindEvents() {
     switchScreen("benchmark");
   });
   $("paperBenchBtn").addEventListener("click", runPaperBench);
-  $("paperPathBtn").addEventListener("click", () => loadPaperPath(true));
+  $("paperPathBtn").addEventListener("click", () => loadPaperPath(false));
+  if ($("paperFcountBtn")) {
+    $("paperFcountBtn").addEventListener("click", () => loadPaperPath("fcount"));
+  }
+  if ($("paperPsiBtn")) {
+    $("paperPsiBtn").addEventListener("click", () => loadPaperPath("psi"));
+  }
   $("benchBackBtn").addEventListener("click", () => {
     if (state.lastResult) {
       switchScreen("result");

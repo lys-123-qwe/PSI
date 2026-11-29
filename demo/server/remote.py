@@ -21,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib import error, request
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, Any] = {"at": 0.0, "payload": None}
@@ -116,6 +116,8 @@ def remote_urls() -> list[str]:
     The text file is intentionally git-ignored so a public repository never
     leaks lab server addresses; ``remote-backend.example.txt`` documents it.
     """
+    if os.environ.get("PSI_REMOTE_DISABLE", "").strip().lower() in {"1", "true", "yes"}:
+        return []
     raw = (
         os.environ.get("PSI_REMOTE", "")
         or os.environ.get("PSI_REMOTE_BACKEND", "")
@@ -427,13 +429,15 @@ def proxy_cancel() -> dict[str, Any]:
     return _request_json("/api/cancel", "POST", {}, timeout=_STATUS_TIMEOUT, base_url=_inflight_or_preferred_url())
 
 
-def _request_first(path: str, timeout: float) -> dict[str, Any]:
+def _request_first(path: str, timeout: float, method: str = "GET",
+                   payload: dict | None = None) -> dict[str, Any]:
     snapshot = status(force=True)
     urls = _urls_for_run(snapshot)
     last_error: RemoteError | None = None
     for url in urls:
         try:
-            return _request_json(path, timeout=timeout, base_url=url)
+            return _request_json(
+                path, method=method, payload=payload, timeout=timeout, base_url=url)
         except RemoteTimeout:
             raise
         except RemoteHTTPError as exc:
@@ -453,6 +457,34 @@ def proxy_paper_bench() -> dict[str, Any]:
     return _request_first("/api/paper-bench", timeout=120)
 
 
-def proxy_paper_path(run: bool = False) -> dict[str, Any]:
-    path = "/api/paper-path" + ("?run=1" if run else "")
+def proxy_paper_path(run: bool = False, stage: str = "",
+                     params: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not stage and run:
+        stage = "gs"
+    query: list[tuple[str, Any]] = []
+    if stage:
+        query.append(("stage", stage))
+    if params:
+        query.extend((key, value) for key, value in params.items() if value is not None)
+    path = "/api/paper-path" + (("?" + urlencode(query)) if query else "")
     return _request_first(path, timeout=90)
+
+
+def proxy_paper_path_run(stage: str = "psi", n: int | None = None,
+                         threads: int | None = None,
+                         rounds: int | None = None,
+                         target: int | None = None,
+                         max_set: int | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"stage": stage}
+    if n is not None:
+        payload["n"] = n
+    if threads is not None:
+        payload["threads"] = threads
+    if rounds is not None:
+        payload["rounds"] = rounds
+    if target is not None:
+        payload["target"] = target
+    if max_set is not None:
+        payload["max_set"] = max_set
+    return _request_first("/api/paper-path/run", timeout=700,
+                          method="POST", payload=payload)

@@ -1,0 +1,43 @@
+# Parameterised F-count circuit.
+#
+# This template is rendered by run_fcount.py with concrete ROUNDS / MAX_SET /
+# TARGET values.  It keeps the official F-count-SPDZ.mpc idea (for each GS
+# bucket, privately test whether the two parties' sets intersect, then count
+# how many buckets hit) but removes the hard-coded sample and the broken
+# P1_indexarr placeholders.  Like the official circuit, only the threshold
+# comparison is revealed; the raw hit count stays inside the MPC.
+# P1_indexarr placeholders.
+#
+# The server's optimised 2^20 pipeline is not this circuit.  This one is for a
+# small, auditable run on a demo machine.
+from Compiler import types
+
+program.bit_length = 64
+
+ROUNDS = {rounds}
+MAX_SET = {max_set}
+TARGET = {target}
+
+P1_data = Array(ROUNDS * MAX_SET, sint)
+P2_data = Array(ROUNDS * MAX_SET, sint)
+P1_data.input_from(0)
+# emulate.x is single-process and only has player 0, so the runner combines
+# both parties' buckets into Input-P0-0 for emulation.  semi2k uses player 1.
+P2_data.input_from({input_player_b})
+
+count = sint(0)
+for r in range(ROUNDS):
+    hit = sint(0)
+    for i in range(MAX_SET):
+        a = P1_data[r * MAX_SET + i]
+        for j in range(MAX_SET):
+            b = P2_data[r * MAX_SET + j]
+            # 0 is the padding sentinel; real elements are mapped to value+1.
+            hit += (a == b) * (a != 0) * (b != 0)
+    count += (hit > 0)
+
+compare = count > TARGET
+# 与官方 F-count-SPDZ.mpc 一致：只公开门限比较结果，不公开交集计数。
+# 公开 count 会让“未达门限”的一方仍然学到交集大小，超出论文 pTPSI 的泄露范围。
+print_str("COMPARE %s\n", compare.reveal())
+print_ln("DONE")

@@ -47,8 +47,28 @@
     .real-meta { margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.7; }
     .real-meta b { color: var(--text); }
     .privacy-note { margin: 18px 0 40px; padding: 18px 20px; border-radius: 14px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.55); }
-    .privacy-note strong { color: var(--cyan); font-size: 13px; }
-    .privacy-note ul { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.85; }
+    .privacy-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .privacy-head h2 { margin: 4px 0 0; font-size: 18px; }
+    .privacy-badge { padding: 6px 10px; border-radius: 999px; font-size: 10px; letter-spacing: 0.6px; border: 1px solid var(--line); color: var(--muted); }
+    .privacy-badge.ok { color: var(--cyan); border-color: rgba(56, 225, 208, 0.35); background: rgba(56, 225, 208, 0.07); }
+    .privacy-badge.warn { color: #ffc06a; border-color: rgba(255, 190, 90, 0.36); background: rgba(255, 190, 90, 0.07); }
+    .privacy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .privacy-col { min-width: 0; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(2, 9, 16, 0.42); }
+    .privacy-col.control { border-color: rgba(255, 200, 87, 0.26); background: rgba(255, 200, 87, 0.04); }
+    .privacy-col-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .privacy-col-head b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .privacy-chip { flex: 0 0 auto; padding: 3px 7px; border-radius: 7px; font-size: 9px; font-weight: 700; color: #06131d; background: linear-gradient(135deg, var(--cyan), var(--blue)); }
+    .privacy-col.control .privacy-chip { background: linear-gradient(135deg, var(--amber), #ff9f4a); }
+    .privacy-row { margin-top: 10px; }
+    .privacy-row span { display: block; color: var(--muted); font-size: 9px; letter-spacing: 0.7px; }
+    .privacy-row strong, .privacy-row p { margin: 3px 0 0; font-size: 11px; line-height: 1.6; }
+    .privacy-row strong { color: var(--text); }
+    .privacy-row p { color: var(--muted); }
+    .privacy-caveat { margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 11px; line-height: 1.7; border: 1px solid var(--line); color: var(--muted); }
+    .privacy-caveat.ok { border-color: rgba(56, 225, 208, 0.28); background: rgba(56, 225, 208, 0.05); color: #a9d9d4; }
+    .privacy-caveat.warn { border-color: rgba(255, 190, 90, 0.32); background: rgba(255, 190, 90, 0.06); color: #ffd9a0; }
+    @media (max-width: 1100px) { .privacy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 680px) { .privacy-grid { grid-template-columns: 1fr; } }
     .real-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
     .real-preview { margin-top: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(2, 9, 16, 0.5); font: 12px/1.8 "Cascadia Code", Consolas, monospace; color: var(--muted); word-break: break-all; white-space: pre-wrap; }
     .sample-downloads { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 14px; color: var(--muted); font-size: 11px; }
@@ -70,9 +90,50 @@
     .backend-banner.ok { border-color: rgba(56, 225, 208, 0.36); background: rgba(56, 225, 208, 0.08); }
     .backend-banner.warn { border-color: rgba(255, 190, 90, 0.4); background: rgba(255, 190, 90, 0.08); color: #ffd9a0; }
     .backend-banner a { color: var(--cyan); }
+    .manual-staging {
+      margin: 4px 0 18px; padding: 14px 16px; border-radius: 12px;
+      border: 1px dashed rgba(56, 225, 208, 0.4); background: rgba(56, 225, 208, 0.05);
+    }
+    .manual-staging > .hint { margin: 0 0 12px; }
+    .node-link-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .node-link {
+      display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 9px;
+      border: 1px solid var(--line-strong); background: rgba(2, 9, 16, 0.55);
+      color: var(--muted); font-size: 11px; text-decoration: none;
+    }
+    .node-link b { color: var(--cyan); }
+    .staged-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .staged-inputs label { display: grid; gap: 6px; color: var(--muted); font-size: 11px; }
+    .staged-inputs input {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+      background: rgba(2, 9, 16, 0.62); color: var(--text); font-size: 13px; letter-spacing: 0.02em;
+    }
+    .staged-inputs input.invalid { border-color: rgba(255, 120, 120, 0.6); }
+    .manual-staging .node-status {
+      margin-top: 12px; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--line);
+      background: rgba(8, 21, 35, 0.62); color: var(--muted); font-size: 12px; line-height: 1.7;
+    }
+    .manual-staging .node-status.ok { border-color: rgba(56, 225, 208, 0.36); background: rgba(56, 225, 208, 0.08); }
+    .manual-staging .node-status.warn { border-color: rgba(255, 190, 90, 0.4); background: rgba(255, 190, 90, 0.08); color: #ffd9a0; }
+    .manual-staging .node-status.bad { border-color: rgba(255, 120, 120, 0.35); background: rgba(255, 120, 120, 0.08); color: #ffb3b3; }
+    #probeResult {
+      margin-top: 10px; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--line);
+      background: rgba(8, 21, 35, 0.62); color: var(--muted); font-size: 12px; line-height: 1.9;
+    }
+    #probeResult.ok { border-color: rgba(56, 225, 208, 0.36); background: rgba(56, 225, 208, 0.08); }
+    #probeResult.warn { border-color: rgba(255, 190, 90, 0.4); background: rgba(255, 190, 90, 0.08); color: #ffd9a0; }
+    #probeResult.bad { border-color: rgba(255, 120, 120, 0.35); background: rgba(255, 120, 120, 0.08); color: #ffb3b3; }
+    #probeResult .probe-edge { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; white-space: nowrap; }
+    #probeResult .probe-edge b { color: var(--cyan); font-weight: 600; }
     .decision-card.accept .decision-badge { color: var(--cyan); border-color: rgba(56, 225, 208, 0.4); }
     .decision-card.reject .decision-badge { color: #ff9b9b; border-color: rgba(255, 120, 120, 0.35); }
-    @media (max-width: 980px) { .real-grid { grid-template-columns: 1fr; } .real-controls .primary { margin-left: 0; } }
+
+    .mode-privacy {
+      margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; font-size: 12px; line-height: 1.7;
+      border: 1px solid rgba(255, 120, 120, 0.45); background: rgba(255, 120, 120, 0.08); color: #ffb3b3;
+    }
+    .mode-privacy b { color: #ffd0d0; }
+    @media (max-width: 980px) { .real-grid { grid-template-columns: 1fr; } .real-controls .primary { margin-left: 0; } .staged-inputs { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -86,16 +147,23 @@
           <div class="brand-sub">真实数据 · 三方门限求交</div>
         </div>
       </div>
-      <a href="/" style="margin-left:auto;padding:8px 12px;border:1px solid var(--line);border-radius:11px;color:var(--muted);text-decoration:none;font-size:11px">← 返回性能演示</a>
+      <a href="/real" style="margin-left:auto;padding:8px 12px;border:1px solid rgba(56,225,208,.5);border-radius:11px;color:var(--cyan);text-decoration:none;font-size:11px">两方求交 →</a>
+      <a href="/component" style="margin-left:auto;padding:8px 12px;border:1px solid var(--line);border-radius:11px;color:var(--muted);text-decoration:none;font-size:11px">平台组件</a>
+      <a href="/" style="padding:8px 12px;border:1px solid var(--line);border-radius:11px;color:var(--muted);text-decoration:none;font-size:11px">← 返回性能演示</a>
       <div class="mode-pill" id="modePill">真实后端</div>
     </header>
 
     <main>
       <section class="screen active">
         <div class="real-hero">
-          <div class="kicker">REAL DATA / 3-PARTY TPSI</div>
-          <h1>用你自己的数据，<span>现场跑一次</span>。</h1>
-          <p>三方各选一个文本文件，每行一个元素。浏览器先在本机做 SHA-256、截取 128 位，只有哈希进入 Qin-3 门限协议；明文不上传、不落盘。</p>
+          <div class="kicker">REAL DATA / 3-PARTY THRESHOLD TPSI</div>
+          <h1>三方门限：三份文件，<span>现场跑一次</span>。</h1>
+          <div class="backend-banner ok" style="margin:0 0 16px">
+            <strong>你当前在三方门限版（Qin-3）</strong>：需要 A/B/C 三份文件，并设置交集门限 <code>k</code>。
+            如果要做 <b>Alice / Bob 两方各自上传</b>（精确 PSI、只出交集基数），请打开
+            <a href="/real">/real（两方页）</a> 或 <a href="/psi2p">/psi2p</a>。
+          </div>
+          <p>默认由每位参与方在自己节点的 <code>/node</code> 页上传自己的文件，控制台只保存 <code>staged_id</code>。浏览器先在本机做 SHA-256、截取 128 位，只有哈希进入本节点；明文不上传、不落盘。单人联调时才切到“单人直传”。</p>
           <div class="scenario-tabs" id="scenarioTabs"></div>
           <p class="scenario-real-note" id="scenarioRealNote">选择一个业务场景后，A/B/C 角色与门限含义会一起更新。</p>
         </div>
@@ -104,9 +172,51 @@
       <div class="backend-banner" id="backendBanner" role="status">正在检查真实后端…</div>
       <div class="backend-pool" id="backendPool" hidden></div>
 
+      <section class="panel mode-panel" id="modePanel">
+        <div class="panel-label">STEP 00 · 运行模式</div>
+        <div class="mode-options" id="modeOptions">
+          <label class="mode-option">
+            <input type="radio" name="runMode" value="distributed-manual" checked />
+            <span><b>真实分布式 · 各方自传（推荐）</b><small>每位参与方在自己电脑打开对应节点的 <code>/node</code> 页，只上传自己的文件，把 staged_id 交给控制台。控制台不接触任何一方的明文或哈希，只保存引用。</small></span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="runMode" value="distributed-direct" />
+            <span><b>真实分布式 · 单人直传（联调）</b><small>一个浏览器把 A/B/C 三份集合分别上传到各自节点，控制台只下发任务和读取状态。当前浏览器会同时接触三方明文，只适合单人联调，不作为现场隐私演示。</small></span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="runMode" value="distributed-relay" />
+            <span><b>真实分布式 · 转发</b><small>兼容模式：控制台临时接收哈希再转发到节点，适合浏览器无法直连节点的网络。</small></span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="runMode" value="single" />
+            <span><b>单机真实（旧模式）</b><small>P0/P1/P2 三个进程在同一台 Linux 上启动；保留用于对照，不能证明跨机通信。</small></span>
+          </label>
+        </div>
+        <div class="route-summary" id="distributedSummary">正在读取节点配置…</div>
+        <div class="node-status" id="privacyModeNote">正在判断当前模式的隐私边界…</div>
+        <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="ghost ghost-small" id="probeBtn" type="button">节点互通自检</button>
+          <span class="hint">从每台节点访问对端节点的 HTTP 端口；不占用 Qin-3 协议端口。</span>
+        </div>
+        <div class="node-status hidden" id="probeResult"></div>
+      </section>
+
+      <div class="mode-privacy hidden" id="modePrivacyWarn" role="alert"></div>
+
       <section class="panel" id="setupPanel">
-        <div class="panel-label">STEP 01 · 选择三份集合</div>
-        <div class="real-grid">
+        <div class="panel-label" id="setupLabel">STEP 01 · 选择三份集合</div>
+        <div class="manual-staging hidden" id="manualStaging">
+          <p class="hint">各方分别打开自己节点的上传页（地址见下方），选择本角色文件后复制 <code>staged_id</code>，填到这里。控制台只拿引用，不接收集合。</p>
+          <div class="node-link-row" id="nodeLinks"></div>
+          <div class="staged-inputs">
+            <label><span>P0 / A 方 staged_id</span><input type="text" id="stagedP0" autocomplete="off" spellcheck="false" placeholder="例如 1a2b3c4d5e6f7a8b9c0d" /></label>
+            <label><span>P1 / B 方 staged_id</span><input type="text" id="stagedP1" autocomplete="off" spellcheck="false" placeholder="例如 1a2b3c4d5e6f7a8b9c0d" /></label>
+            <label><span>P2 / C 方 staged_id</span><input type="text" id="stagedP2" autocomplete="off" spellcheck="false" placeholder="例如 1a2b3c4d5e6f7a8b9c0d" /></label>
+          </div>
+          <div class="node-status" id="manualStatus">等待填写三个 staged_id；填写后会自动向对应节点核对条数。</div>
+        </div>
+
+        <div class="real-grid" id="fileGrid">
           <label class="dataset-card real-card">
             <div class="dataset-title"><span class="party-badge">A 方</span><strong id="roleLabelA">广告平台</strong><small id="sourceLabelA">曝光名单</small><span id="countA">未选择</span></div>
             <input type="file" id="fileA" accept=".txt,.csv,.tsv,.list,text/plain" />
@@ -130,7 +240,7 @@
           <a class="sample-link" id="sampleLinkB" href="/static/samples/ad_B.txt" download>下载 B 方样例</a>
           <a class="sample-link" id="sampleLinkC" href="/static/samples/ad_C.txt" download>下载 C 方样例</a>
         </div>
-        <div class="sample-actions">
+        <div class="sample-actions" id="sampleRow">
           <span>一键演示：</span>
           <button class="sample-action pass" id="samplePassBtn" type="button">载入样例并演示通过（k=200）</button>
           <button class="sample-action reject" id="sampleRejectBtn" type="button">载入样例并演示拒绝（k=400）</button>
@@ -153,7 +263,7 @@
           <span class="hint" id="thresholdHint">交集 ≥ k 才输出；未达到输出 ⊥。</span>
           <button class="primary big" id="runBtn">开始真实求交 →</button>
         </div>
-        <p class="hint" id="perfHint">容量默认按最大集合自动取；手动调大只会增加耗时，不会改变交集。实测参考（含 2.5s 启动）：2^9≈3.5s，2^10≈4s，2^11≈14s，2^12≈55s，2^13≈3.5min；单方上限 2^17 = 131,072。现场建议 ≤ 2^11。</p>
+        <p class="hint" id="perfHint">容量默认按最大集合自动取；手动调大只会增加耗时，不会改变交集。实测参考（含 2.5s 启动）：2^9≈3.5s，2^10≈4s，2^11≈14s，2^12≈55s，2^13≈3.5min；默认单方上限 2^17 = 131,072；可用 PSI_MAX_ITEMS 配置到 2^20。现场建议 ≤ 2^11。</p>
       </section>
 
       <section class="panel hidden" id="progressPanel" style="margin-top:18px">
@@ -169,6 +279,12 @@
           <button class="ghost" id="cancelBtn">取消并终止后端</button>
         </div>
         <div class="real-preview" id="progressStats">等待后端日志…</div>
+      </section>
+
+      <section class="panel hidden" id="topologyPanel" style="margin-top:18px">
+        <div class="panel-label">节点拓扑 · 明文不出节点</div>
+        <div class="topology-summary" id="topologySummary"></div>
+        <div class="topology-grid" id="topologyGrid"></div>
       </section>
 
       <section class="panel hidden" id="resultPanel" style="margin-top:18px">
@@ -200,14 +316,16 @@
         </div>
       </section>
 
-      <section class="privacy-note">
-        <strong>隐私边界（现场请如实说明）</strong>
-        <ul>
-          <li>明文只留在浏览器内存；HTTP 请求里只有 128-bit 哈希，服务端临时目录也只写哈希。</li>
-          <li>协议是三方 Qin-3：A 为接收方，B/C 为发送方；三方进程当前都跑在同一台演示服务器上，真实部署应各持一台机器。</li>
-          <li>低熵数据（手机号、身份证号）的裸 SHA-256 可被字典攻击；生产环境应换成论文里的 OPRF / 加盐哈希。</li>
-          <li>未达到门限时，页面展示的“参考交集”只用于讲解（服务端对三份哈希本地比对）；协议本身只输出 ⊥，不会给出具体元素。</li>
-        </ul>
+      <section class="privacy-note" id="privacySection">
+        <div class="privacy-head">
+          <div>
+            <div class="panel-label">PRIVACY BOUNDARY</div>
+            <h2>谁看得到什么</h2>
+          </div>
+          <span class="privacy-badge" id="privacyModeBadge">正在判断当前模式…</span>
+        </div>
+        <div class="privacy-grid" id="privacyGrid"></div>
+        <div class="privacy-caveat" id="privacyCaveat"></div>
       </section>
     </main>
   </div>

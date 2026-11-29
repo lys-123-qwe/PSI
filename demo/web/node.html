@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · 参与方节点上传</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .node-hero { max-width: 860px; padding: 18px 0 24px; }
+    .node-hero p { color: var(--muted); font-size: 14px; line-height: 1.8; }
+    .node-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr); gap: 16px; }
+    .node-card-panel { min-width: 0; }
+    .node-field { display: grid; gap: 7px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+    .node-field select, .node-field input[type="file"], .node-field input[type="text"] {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+      background: rgba(2, 9, 16, 0.62); color: var(--text); font-size: 13px;
+    }
+    .node-field input[type="file"] { border-style: dashed; cursor: pointer; }
+    .node-field input[type="file"]::file-selector-button {
+      margin-right: 10px; padding: 7px 10px; border: 1px solid var(--line-strong);
+      border-radius: 8px; background: rgba(56, 225, 208, 0.1); color: var(--cyan); cursor: pointer;
+    }
+    .node-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    .node-status { margin-top: 16px; padding: 13px 15px; border-radius: 12px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.62); font-size: 12px; line-height: 1.8; color: var(--muted); }
+    .node-status.ok { border-color: rgba(56, 225, 208, 0.36); background: rgba(56, 225, 208, 0.08); }
+    .node-status.warn { border-color: rgba(255, 190, 90, 0.4); background: rgba(255, 190, 90, 0.08); color: #ffd9a0; }
+    .node-status.bad { border-color: rgba(255, 120, 120, 0.35); background: rgba(255, 120, 120, 0.08); color: #ffb3b3; }
+    .staged-box { margin-top: 16px; padding: 14px; border-radius: 12px; border: 1px dashed rgba(56, 225, 208, 0.45); background: rgba(56, 225, 208, 0.06); }
+    .staged-box code { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 9px; background: rgba(2, 9, 16, 0.72); color: var(--cyan); font-size: 15px; word-break: break-all; }
+    .result-box { margin-top: 16px; padding: 14px; border-radius: 12px; border: 1px solid rgba(56, 225, 208, 0.32); background: rgba(8, 21, 35, 0.55); }
+    .result-box .result-count { font-size: 24px; font-weight: 800; color: var(--cyan); }
+    .result-box > code { display: block; margin: 8px 0; padding: 9px 10px; border-radius: 8px; background: rgba(2, 9, 16, 0.72); color: var(--muted); font-size: 11px; word-break: break-all; }
+    .fact-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+    .fact-list li { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.5); color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .fact-list b { color: var(--text); }
+    .preview { max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    @media (max-width: 900px) { .node-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">Ψ</div>
+        <div>
+          <div class="brand-title">PSI<span>Lab</span></div>
+          <div class="brand-sub">参与方节点 · 只上传自己的数据</div>
+        </div>
+      </div>
+      <a href="/" style="margin-left:auto;padding:8px 12px;border:1px solid var(--line);border-radius:11px;color:var(--muted);text-decoration:none;font-size:11px">← 演示首页</a>
+      <div class="mode-pill" id="modePill">节点上传</div>
+    </header>
+
+    <main>
+      <section class="node-hero">
+        <div class="kicker">PARTY NODE / SELF-SERVICE UPLOAD</div>
+        <h1>每一方只上传<span>自己的那份</span>。</h1>
+        <p>这个页面由本节点的 Python 服务提供。文件只在你的浏览器里读取并做 SHA-256（截取 128 位），只有哈希会提交给本机节点代理；控制台只接收 <code>staged_id</code>。</p>
+      </section>
+
+      <div class="node-status" id="nodeBanner" role="status">正在读取本节点状态…</div>
+
+      <div class="node-grid" style="margin-top:16px">
+        <section class="panel node-card-panel">
+          <div class="panel-label">STEP 01 · 选择本角色并上传</div>
+          <div class="node-field">
+            <span>本节点角色</span>
+            <select id="roleSelect">
+              <option value="0">P0 · 接收方（A 方）</option>
+              <option value="1">P1 · 发送方（B 方）</option>
+              <option value="2">P2 · 发送方（C 方）</option>
+            </select>
+          </div>
+          <div class="node-field">
+            <span>本角色的集合文件（每行一个元素）</span>
+            <input type="file" id="nodeFile" accept=".txt,.csv,.tsv,.list,text/plain" />
+          </div>
+          <pre class="dataset-preview preview" id="nodePreview">文件只在浏览器内存中读取；不会上传明文。</pre>
+          <div class="node-actions">
+            <button class="primary" id="stageBtn" type="button" disabled>本地哈希并提交到本节点 →</button>
+            <button class="ghost" id="clearBtn" type="button">清空</button>
+          </div>
+          <div class="node-status" id="stageStatus">等待选择文件。</div>
+          <div class="staged-box hidden" id="stagedBox">
+            <b>把下面的 staged_id 交给控制台</b>
+            <code id="stagedId">—</code>
+            <div class="node-actions">
+              <button class="primary" id="copyBtn" type="button">复制 staged_id</button>
+            </div>
+            <p class="hint" id="stagedMeta"></p>
+          </div>
+
+          <div class="result-box hidden" id="p0ResultPanel">
+            <div class="panel-label">STEP 02 · P0 本地结果</div>
+            <p class="hint">只有 P0 节点持有交集元素。输入控制台返回的 <code>run_id</code>，在本节点浏览器里查询；控制台不会收到这些元素。</p>
+            <div class="node-field">
+              <span>run_id</span>
+              <input type="text" id="runIdInput" autocomplete="off" spellcheck="false" placeholder="例如 1a2b3c4d5e6f7a8b" />
+            </div>
+            <div class="node-actions">
+              <button class="primary" id="queryResultBtn" type="button">查询 P0 本地结果 →</button>
+            </div>
+            <div class="node-status" id="resultStatus">等待输入 run_id。</div>
+            <div class="result-box hidden" id="resultBox">
+              <div class="result-count" id="resultCount">—</div>
+              <div class="hint" id="resultMeta"></div>
+              <code id="resultDigest">—</code>
+              <pre class="dataset-preview preview" id="resultPreview"></pre>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel">
+          <div class="panel-label">节点信息</div>
+          <ul class="fact-list" id="nodeFacts">
+            <li>正在读取…</li>
+          </ul>
+          <p class="hint" style="margin-top:14px">控制台地址通常是 <code>http://&lt;控制台IP&gt;:8787/real</code>。本页地址是 <code>http://&lt;本机IP&gt;:8788/node</code>。</p>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/static/sha256.js"></script>
+  <script src="/static/node.js"></script>
+</body>
+</html>

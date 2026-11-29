@@ -47,6 +47,25 @@ if [[ -n "${MYPSI_BIN:-}" && -z "${MYPSI_LD_LIBRARY_PATH:-}" ]]; then
   done
 fi
 
+# Optional CCS'23 paper path: MP-SPDZ F-count.  Only enable it when the tree
+# actually contains compile.py; otherwise /api/paper-path keeps reporting the
+# F-count stage as unavailable instead of failing at run time.
+if [[ -z "${PAPER_MP_SPDZ_DIR:-}" ]]; then
+  for candidate in \
+    "$HOME/TPSST/MP-SPDZ" \
+    "$ROOT/mpc/MP-SPDZ" \
+    "$ROOT/../MP-SPDZ"; do
+    if [[ -f "$candidate/compile.py" ]]; then
+      export PAPER_MP_SPDZ_DIR="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -n "${PAPER_MP_SPDZ_DIR:-}" ]]; then
+  export PAPER_FCOUNT_PROTOCOL="${PAPER_FCOUNT_PROTOCOL:-emulate}"
+  export PAPER_FCOUNT_TIMEOUT="${PAPER_FCOUNT_TIMEOUT:-300}"
+fi
+
 PYTHON_BIN="${PYTHON:-}"
 if [[ -z "$PYTHON_BIN" ]]; then
   for candidate in python3 python; do

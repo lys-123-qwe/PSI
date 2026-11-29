@@ -30,11 +30,12 @@
 #include "cryptoTools/Common/Defines.h"
 //引入自己写的
 #include "TPsiMain.h"
+#include "libPSI/PsiNet.h"
 
 void clientSend(char* data, int port) {
 	int sockClient = socket(AF_INET, SOCK_STREAM, 0);
 	struct sockaddr_in addrSrv;
-	addrSrv.sin_addr.s_addr = inet_addr("127.0.0.1");
+	addrSrv.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(psi_net::genericPeerHost()).c_str());
 	addrSrv.sin_family = AF_INET;
 	addrSrv.sin_port = htons(port);
 	connect(sockClient, (const struct sockaddr*)&addrSrv, sizeof(struct sockaddr_in));
@@ -51,7 +52,7 @@ void serverRecv(int port) {
 	int arrayConnSock[BACKLOG] = { 0 }; // 这个初始化并不好，但其实无大碍
 	sockaddr_in addr;
 	memset(&addr, 0, sizeof(addr));
-	inet_aton("0.0.0.0", &addr.sin_addr);
+	addr.sin_addr.s_addr = inet_addr(psi_net::resolveIPv4(psi_net::bindHost()).c_str());
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(port);
 

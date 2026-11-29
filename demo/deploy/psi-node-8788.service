@@ -1,0 +1,24 @@
+[Unit]
+Description=PSI Demo Node Agent (LYS, port 8788, Qin-3 P0/P1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/psi-demo/demo
+Environment=MYPSI_BIN=/home/ubuntu/psi-demo/demo/bin/myPSI-frontend-2204
+Environment=MYPSI_PATCHED=1
+Environment=MYPSI_TIMEOUT=300
+Environment=MYPSI_PORT_BASE=1320
+Environment=HOST=0.0.0.0
+Environment=PORT=8788
+Environment=PSI_NODE_NAME=LYS
+Environment=PSI_ADVERTISE_HOST=59.70.82.96
+Environment=PSI_NODE_ROLES=0,1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3.8 server/app.py --host 0.0.0.0 --port 8788
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
