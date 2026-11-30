@@ -68,11 +68,24 @@
         <label><span>选择版本</span><select id="versionSelect"></select></label>
         <button class="ghost" id="refreshBtn">刷新运行状态</button>
         <button class="primary" id="downloadBtn">下载 manifest</button>
+        <button class="ghost" id="packageBtn">下载接入包 (.zip)</button>
       </section>
 
       <section class="panel">
         <div class="panel-label">组件概览</div>
         <div class="component-grid" id="summaryGrid"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label" id="evidenceLabel">验收证据</div>
+        <div class="component-grid" id="evidenceSummary"></div>
+        <div id="evidenceTable" style="margin-top:12px"></div>
+        <p class="hint" id="evidenceNote"></p>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">版本与变更</div>
+        <div id="versionHistory"></div>
       </section>
 
       <section class="panel" style="margin-top:16px">
@@ -83,6 +96,11 @@
       <section class="panel" style="margin-top:16px">
         <div class="panel-label">角色与网络</div>
         <div id="rolesContent"></div>
+      </section>
+
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-label">数据生命周期与隐私边界</div>
+        <div id="privacyContent"></div>
       </section>
 
       <section class="panel" style="margin-top:16px">

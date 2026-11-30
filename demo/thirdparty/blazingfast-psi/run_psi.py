@@ -32,6 +32,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from tcp_relay import TcpRelay  # noqa: E402
+from tls_bridge import TlsBridge  # noqa: E402
 
 
 def free_port(host: str = "127.0.0.1") -> int:
@@ -72,7 +73,40 @@ def emit(payload: dict, out_path: str = "") -> int:
     return 0 if payload.get("ok") else 1
 
 
-def _subprocess_env(executable: str) -> dict:
+def ensure_loopback_shim() -> str:
+    """Compile the tiny bind(0.0.0.0 -> 127.0.0.1) shim for the PSI child.
+
+    Returns an empty string when no C compiler is available; callers still run
+    the protocol, but must report that the raw listener could not be confined.
+    """
+    source = os.path.join(HERE, "loopback_bind.c")
+    if not os.path.isfile(source):
+        return ""
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    if not compiler:
+        return ""
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "psi2p")
+    try:
+        os.makedirs(cache, mode=0o700, exist_ok=True)
+    except OSError:
+        return ""
+    target = os.path.join(cache, "loopback_bind.so")
+    try:
+        if os.path.isfile(target) and os.path.getmtime(target) >= os.path.getmtime(source):
+            return target
+        proc = subprocess.run(
+            [compiler, "-shared", "-fPIC", "-O2", "-o", target, source],
+            capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode != 0:
+            return ""
+        os.chmod(target, 0o755)
+        return target
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _subprocess_env(executable: str, extra: dict | None = None) -> dict:
     env = os.environ.copy()
     exe_dir = os.path.dirname(os.path.abspath(executable))
     parent = os.path.dirname(exe_dir)
@@ -86,12 +120,18 @@ def _subprocess_env(executable: str) -> dict:
     if current:
         paths.append(current)
     env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+    if extra:
+        for key, value in extra.items():
+            if key == "LD_PRELOAD" and env.get("LD_PRELOAD"):
+                env[key] = str(value) + os.pathsep + env[key]
+            else:
+                env[key] = str(value)
     return env
 
 
 def start_party(executable: str, party: int, port: int, input_path: str,
                 json_path: str, log_path: str, threads: int,
-                host: str | None = None) -> tuple:
+                host: str | None = None, extra_env: dict | None = None) -> tuple:
     command = [
         executable,
         str(party),
@@ -108,7 +148,7 @@ def start_party(executable: str, party: int, port: int, input_path: str,
         stdout=log_handle,
         stderr=subprocess.STDOUT,
         cwd=os.path.dirname(executable) or None,
-        env=_subprocess_env(executable),
+        env=_subprocess_env(executable, extra_env),
     )
     return process, log_handle
 
@@ -169,10 +209,61 @@ def run_single(executable: str, args: argparse.Namespace) -> int:
     started = time.time()
     process = None
     log_handle = None
+    bridge = None
+    tls_on = bool(args.tls_server or args.tls_client)
+    binary_port = args.port
+    loopback_only = False
+    extra_env: dict[str, str] = {}
+    if tls_on:
+        if args.role == "alice" and not (args.tls_cert and args.tls_key):
+            return emit({
+                "ok": False,
+                "available": False,
+                "error": "TLS server mode needs --tls-cert and --tls-key",
+                "role": args.role,
+            }, args.json_out)
+        if args.role == "bob" and not (args.tls_peer_cert and args.tls_cert and args.tls_key):
+            return emit({
+                "ok": False,
+                "available": False,
+                "error": "TLS client mode needs --tls-peer-cert plus its own --tls-cert/--tls-key for mutual authentication",
+                "role": args.role,
+            }, args.json_out)
+        if args.tls_peer_cert and len(str(args.tls_peer_fingerprint or "").strip()) != 64:
+            return emit({
+                "ok": False,
+                "available": False,
+                "error": "TLS peer pin must be a 64-character SHA-256 fingerprint",
+                "role": args.role,
+            }, args.json_out)
+        binary_port = free_port("127.0.0.1")
+        if args.role == "alice":
+            shim = ensure_loopback_shim()
+            if shim:
+                loopback_only = True
+                extra_env["PSI2P_BIND_LOOPBACK"] = "1"
+                extra_env["LD_PRELOAD"] = shim
     try:
+        if tls_on and args.role == "alice":
+            bridge = TlsBridge(
+                "server", "0.0.0.0", args.port,
+                target_host="127.0.0.1", target_port=binary_port,
+                certfile=args.tls_cert, keyfile=args.tls_key,
+                cafile=args.tls_peer_cert, pin_sha256=args.tls_peer_fingerprint,
+                connect_timeout=max(5.0, args.timeout),
+            ).start()
+        elif tls_on and args.role == "bob":
+            bridge = TlsBridge(
+                "client", "127.0.0.1", binary_port,
+                target_host=args.connect_host, target_port=args.port,
+                certfile=args.tls_cert, keyfile=args.tls_key,
+                cafile=args.tls_peer_cert, pin_sha256=args.tls_peer_fingerprint,
+                connect_timeout=max(5.0, args.timeout),
+            ).start()
         process, log_handle = start_party(
-            executable, party, args.port, input_path, party_json, party_log,
-            args.threads, host=host)
+            executable, party, binary_port, input_path, party_json, party_log,
+            args.threads, host=("127.0.0.1" if tls_on and args.role == "bob" else host),
+            extra_env=extra_env)
         try:
             process.wait(timeout=max(1.0, args.timeout))
         except subprocess.TimeoutExpired:
@@ -184,13 +275,18 @@ def run_single(executable: str, args: argparse.Namespace) -> int:
                 "role": args.role,
                 "timeout_s": args.timeout,
                 "log_tail": tail(party_log),
+                "tls": bridge.stats() if bridge is not None else {"mode": "plain-tcp"},
             }, args.json_out)
+        if bridge is not None:
+            bridge.wait_idle(min(max(5.0, args.timeout), 60.0))
     finally:
         if log_handle is not None:
             try:
                 log_handle.close()
             except OSError:
                 pass
+        if bridge is not None:
+            bridge.stop()
 
     if process is None or process.returncode != 0:
         return emit({
@@ -231,6 +327,24 @@ def run_single(executable: str, args: argparse.Namespace) -> int:
         "relay": {"used": args.transport == "relay"},
         "note": "Single-role mode: this process only saw its own input file. It did not receive the peer's set.",
     })
+    if bridge is not None:
+        stats = bridge.stats()
+        payload["transport_security"] = {
+            "mode": "tls",
+            "tls_version": stats.get("tls_version") or "TLSv1.2+",
+            "cipher": stats.get("cipher") or "",
+            "peer_cert_sha256": stats.get("peer_cert_sha256") or "",
+            "pin_sha256": stats.get("pin_sha256") or "",
+            "mutual": bool(stats.get("mutual")),
+            "client_auth": bool(stats.get("client_auth")),
+            "cert_time_checked": bool(stats.get("cert_time_checked", False)),
+            "plaintext_loopback_only": loopback_only,
+            "local_binary_port": binary_port,
+            "errors": stats.get("errors", 0),
+            "error": stats.get("error", ""),
+        }
+    else:
+        payload["transport_security"] = {"mode": "plain-tcp"}
     return emit(payload, args.json_out)
 
 
@@ -417,6 +531,12 @@ def main() -> int:
     parser.add_argument("--json-out", default="", help="write the combined/single JSON here")
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--start-delay", type=float, default=0.8)
+    parser.add_argument("--tls-server", action="store_true", help="Alice: terminate TLS for the peer")
+    parser.add_argument("--tls-client", action="store_true", help="Bob: dial the peer over TLS")
+    parser.add_argument("--tls-cert", default="", help="TLS certificate (server mode)")
+    parser.add_argument("--tls-key", default="", help="TLS private key (server mode)")
+    parser.add_argument("--tls-peer-cert", default="", help="pinned peer certificate PEM (client mode)")
+    parser.add_argument("--tls-peer-fingerprint", default="", help="expected SHA-256 of peer DER cert")
     args = parser.parse_args()
 
     executable = os.path.abspath(os.path.expanduser(args.alice))

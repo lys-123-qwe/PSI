@@ -2,7 +2,7 @@
   "schema": "psi-component/v1",
   "name": "blazingfast-psi-2p",
   "display_name": "两方精确 PSI（BlazingFastPSI）",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "protocol": "BlazingFastPSI online phase / two-party exact PSI",
   "paper": {
     "title": "Blazing Fast PSI from Improved OKVS and Subfield VOLE",
@@ -14,7 +14,11 @@
     "arch": "x86_64",
     "entry": "alice",
     "language": "C++17",
-    "crypto": ["emp-tool NetIO", "emp-ot", "PackedArray"],
+    "crypto": [
+      "emp-tool NetIO",
+      "emp-ot",
+      "PackedArray"
+    ],
     "source_commit": "e5eef38457c8df06cadb1988123a2b5976fd5af6"
   },
   "roles": [
@@ -47,7 +51,10 @@
     "parameters": {
       "transport": {
         "type": "string",
-        "enum": ["p2p", "relay"],
+        "enum": [
+          "p2p",
+          "relay"
+        ],
         "default": "p2p",
         "description": "p2p 为 Bob 直连 Alice；relay 为 Bob 经盲转发中继连接 Alice"
       },
@@ -116,7 +123,7 @@
     "max_body_mb": 48
   },
   "network": {
-    "listen_host": "0.0.0.0",
+    "listen_host": "PSI 二进制仅监听 127.0.0.1；TLS 桥监听 0.0.0.0:port",
     "ports": {
       "alice_listen": "port",
       "bob_connect": "alice:port 或 relay:relay_port",
@@ -125,33 +132,66 @@
     },
     "relay": {
       "mode": "blind-tcp-forwarder",
-      "sees": "PSI protocol bytes only",
+      "sees": "TLS bytes only",
       "plaintext_inspected": false,
       "payload_logged": false
+    },
+    "transport_security": {
+      "tls_min": "1.2",
+      "negotiated": "TLSv1.3",
+      "mutual": true,
+      "pin": "SHA-256 certificate pinning",
+      "plaintext_loopback_only": true,
+      "private_key": "node-local demo/state/tls/*.key (0600; excluded from Git and bundles)"
     }
   },
   "privacy": {
     "model": "semi-honest",
     "plaintext_exchange": false,
     "result_scope": "intersection cardinality only",
-    "relay_sees": "ciphertext/protocol bytes only",
+    "relay_sees": "TLS bytes only",
+    "relay_mode": "p2p 直连或 relay 盲转发；relay 只转发 TLS 字节，不解析不落盘",
     "relay_plaintext_access": false,
     "control_plane_receives_sets": false,
-    "note": "Alice 和 Bob 各自在自己的节点暂存输入并运行自己的进程；控制面只传 stage_id、地址、端口和最终交集基数。"
+    "staged_cleanup": "每个节点在 PSI 进程退出后删除本角色的 stage 文件；拒绝时也不保留",
+    "note": "Alice 和 Bob 各自在自己的节点暂存输入并运行自己的进程；控制面只传 stage_id、地址、端口和最终交集基数。",
+    "transport": "TLS 1.2+ mutual certificate pinning (negotiated TLSv1.3)"
   },
   "deployment": {
-    "mode": ["two-node-p2p", "two-node-relay", "loopback-selftest"],
+    "mode": [
+      "two-node-p2p",
+      "two-node-relay",
+      "loopback-selftest"
+    ],
     "node_stage": "/api/psi2p/node/stage",
     "node_start": "/api/psi2p/node/start",
     "control_plane": "/api/psi2p/run",
     "relay_start": "/api/psi2p/relay/start",
+    "package_endpoint": "/api/component/package?name=blazingfast-psi-2p",
     "container_ready": false
   },
   "versions": [
     {
-      "version": "1.0.0",
+      "version": "1.2.0",
       "status": "active",
+      "changes": "补两方 TLS 验收证据、组件接入包与运行后暂存清理说明；证据不再与三方 8×100 混用。"
+    },
+    {
+      "version": "1.1.0",
+      "status": "legacy",
+      "changes": "节点间新增 TLS 1.2+ 双向证书固定；PSI 明文口只监听回环；中继只看到 TLS 字节；容量/超限报错写入清单。"
+    },
+    {
+      "version": "1.0.0",
+      "status": "legacy",
       "changes": "接入固定提交的两方在线阶段；新增 P2P/盲转发双机模式、节点暂存与控制面编排。"
     }
-  ]
+  ],
+  "verification": {
+    "endpoint": "/api/component/evidence?name=blazingfast-psi-2p",
+    "batch_report": "data/psi2p-tls-report.json",
+    "groups": 2,
+    "size": 100,
+    "note": "两方端到端：100x100、交集 50；p2p k=40 通过、relay k=60 输出 ⊥；TLSv1.3 双向证书固定，运行后两节点删除暂存。"
+  }
 }

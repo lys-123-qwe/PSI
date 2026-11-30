@@ -22,6 +22,7 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ import threading
 import time
 from typing import Any
 from urllib import error, request
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 THIRD_PARTY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "thirdparty", "blazingfast-psi")
 sys.path.insert(0, THIRD_PARTY)
@@ -38,6 +39,8 @@ from tcp_relay import TcpRelay  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEMO = os.path.dirname(HERE)
 ROOT = os.path.dirname(DEMO)
+import upload_crypto  # noqa: E402
+
 THIRD = os.path.join(DEMO, "thirdparty", "blazingfast-psi")
 RUNNER = os.path.join(THIRD, "run_psi.py")
 MANIFEST_PATH = os.path.join(DEMO, "component", "blazingfast-psi-2p.json")
@@ -51,6 +54,43 @@ DEFAULT_TIMEOUT = float(os.environ.get("PSI2P_TIMEOUT", "300"))
 _OPENER = request.build_opener(request.ProxyHandler({}))
 _RE_INT = re.compile(r"^(0|[1-9][0-9]{0,9})$")
 _RE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+_CA_BUNDLE = os.path.join(DEMO, "state", "tls", "trusted.pem")
+_HTTPS_OPENERS: dict[str, Any] = {}
+
+
+def _https_opener(url: str):
+    """Verify node HTTPS against the local certificate whitelist.
+
+    Nodes use self-signed certificates whose CN is the node name, so hostname
+    matching is disabled; the chain is still verified against ``trusted.pem``,
+    which contains only the node certificates.
+    """
+    if not str(url).lower().startswith("https://"):
+        return _OPENER
+    bundle = _env("PSI2P_CA_BUNDLE") or _CA_BUNDLE
+    if not os.path.isfile(bundle):
+        raise Psi2PError(
+            "缺少 https 信任包 demo/state/tls/trusted.pem；"
+            "请把两台节点的 web.pem 合并进去后重试"
+        )
+    try:
+        stamp = os.path.getmtime(bundle)
+    except OSError:
+        stamp = 0.0
+    key = "%s:%s" % (os.path.abspath(bundle), stamp)
+    opener = _HTTPS_OPENERS.get(key)
+    if opener is None:
+        context = ssl.create_default_context(cafile=bundle)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_REQUIRED
+        if hasattr(ssl, "TLSVersion"):
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+        opener = request.build_opener(
+            request.ProxyHandler({}), request.HTTPSHandler(context=context)
+        )
+        _HTTPS_OPENERS.clear()
+        _HTTPS_OPENERS[key] = opener
+    return opener
 
 _LOCK = threading.RLock()
 _STAGED: dict[str, dict[str, Any]] = {}
@@ -60,6 +100,84 @@ _RELAYS: dict[str, dict[str, Any]] = {}
 
 class Psi2PError(RuntimeError):
     pass
+
+
+TLS_DIR = os.path.join(DEMO, "state", "tls")
+_TLS_CACHE: dict[str, Any] = {}
+_TLS_LOCK = threading.Lock()
+
+
+def _tls_enabled() -> bool:
+    return _env("PSI2P_TLS", "1").lower() not in {"0", "false", "off", "no"}
+
+
+def _cert_fingerprint(path: str) -> str:
+    with open(path, "r", encoding="ascii", errors="replace") as handle:
+        pem = handle.read()
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    return hashlib.sha256(der).hexdigest()
+
+
+def tls_info(force: bool = False) -> dict[str, Any]:
+    """Per-node TLS identity for the PSI transport (self-signed + pinned)."""
+    with _TLS_LOCK:
+        if _TLS_CACHE and not force:
+            return dict(_TLS_CACHE)
+        info: dict[str, Any] = {
+            "enabled": False,
+            "reason": "",
+            "cert": "",
+            "key": "",
+            "fingerprint": "",
+            "cert_pem": "",
+            "kind": "TLS 1.2+，SHA-256 证书指纹固定",
+        }
+        if not _tls_enabled():
+            info["reason"] = "PSI2P_TLS=0，已关闭传输层加密"
+            _TLS_CACHE.clear()
+            _TLS_CACHE.update(info)
+            return dict(info)
+        openssl = shutil.which("openssl")
+        if not openssl:
+            info["reason"] = "未找到 openssl，无法生成节点证书"
+            _TLS_CACHE.clear()
+            _TLS_CACHE.update(info)
+            return dict(info)
+        name = _env("PSI2P_NODE_NAME") or socket.gethostname() or "psi-node"
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name) or "psi-node"
+        os.makedirs(TLS_DIR, mode=0o700, exist_ok=True)
+        cert = os.path.join(TLS_DIR, safe + ".pem")
+        key = os.path.join(TLS_DIR, safe + ".key")
+        if not (os.path.isfile(cert) and os.path.isfile(key)):
+            proc = subprocess.run(
+                [openssl, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
+                 "-days", "365", "-subj", f"/CN={safe}", "-keyout", key, "-out", cert],
+                capture_output=True, text=True, timeout=60,
+            )
+            if proc.returncode != 0:
+                info["reason"] = "生成证书失败：" + ((proc.stderr or proc.stdout or "")[-300:])
+                _TLS_CACHE.clear()
+                _TLS_CACHE.update(info)
+                return dict(info)
+            try:
+                os.chmod(key, 0o600)
+            except OSError:
+                pass
+        try:
+            with open(cert, "r", encoding="ascii", errors="replace") as handle:
+                pem = handle.read()
+            info.update({
+                "enabled": True,
+                "cert": cert,
+                "key": key,
+                "fingerprint": _cert_fingerprint(cert),
+                "cert_pem": pem,
+            })
+        except OSError as exc:
+            info["reason"] = f"读取证书失败：{exc}"
+        _TLS_CACHE.clear()
+        _TLS_CACHE.update(info)
+        return dict(info)
 
 
 def _now() -> float:
@@ -208,6 +326,76 @@ def config() -> dict[str, Any]:
     }
 
 
+def _node_url(role: str) -> str:
+    role = str(role or "").lower()
+    if role not in {"alice", "bob"}:
+        raise Psi2PError("role 只能是 alice 或 bob")
+    return _check_url(config()[role]["url"], "节点地址")
+
+
+def probe_node(role: str) -> dict[str, Any]:
+    """Public node status for the console; the browser never opens node TLS."""
+    url = _node_url(role)
+    try:
+        data = _http_json(url, "/api/psi2p", timeout=8)
+    except Psi2PError as exc:
+        return {"ok": False, "role": role, "url": url, "error": str(exc)}
+    node = data.get("node") or {}
+    binary = data.get("binary") or {}
+    tls = data.get("tls") or {}
+    return {
+        "ok": True,
+        "role": role,
+        "url": url,
+        "node": node.get("name") or "unknown",
+        "binary": bool(binary.get("available")),
+        "tls": {
+            "enabled": bool(tls.get("enabled")),
+            "fingerprint": tls.get("fingerprint"),
+        },
+    }
+
+
+def staged_remote(role: str, stage_id: str) -> dict[str, Any]:
+    """Fetch stage metadata through the control plane without any input data."""
+    url = _node_url(role)
+    data = _http_json(url, "/api/psi2p/node/staged?id=" + quote(str(stage_id or ""), safe=""), timeout=15)
+    if str(data.get("role")) != str(role):
+        raise Psi2PError(f"这个 stage_id 属于 {data.get('role')}，不能填在 {role} 这里")
+    return data
+
+
+def node_sample(payload: dict[str, Any]) -> dict[str, Any]:
+    """Generate a small deterministic sample entirely on this node."""
+    role = str(payload.get("role", "")).lower()
+    if role not in {"alice", "bob"}:
+        raise Psi2PError("role 只能是 alice 或 bob")
+    size = int(payload.get("size") or 100)
+    common = int(payload.get("common") or 50)
+    if not (1 <= size <= 10000):
+        raise Psi2PError("样例大小必须在 1..10000")
+    if not (0 <= common <= size):
+        raise Psi2PError("公共元素数必须在 0..size")
+    base = 100000 if role == "alice" else 100000 + size - common
+    text = "\n".join(str(base + index) for index in range(size))
+    return stage_text(role, text, "raw", "node-sample")
+
+
+def stage_pair_samples() -> dict[str, Any]:
+    """Ask each node to generate its own sample; only stage ids return."""
+    result: dict[str, Any] = {"ok": True}
+    for role in ("alice", "bob"):
+        url = _node_url(role)
+        try:
+            result[role] = _http_json(
+                url, "/api/psi2p/node/sample",
+                {"role": role, "size": 100, "common": 50}, timeout=60,
+            )
+        except Psi2PError as exc:
+            raise Psi2PError(f"{role} 节点生成样例失败：{exc}") from None
+    return result
+
+
 def gs_params(threshold: int, rounds: int | None = None, engine: str = "hash") -> dict[str, Any]:
     """Expose the paper's GS parameters and guarantee bands to the page."""
     if int(threshold) < 1:
@@ -249,6 +437,8 @@ def info() -> dict[str, Any]:
             "relay": "Bob 连接盲转发中继；中继只转发 PSI 协议字节流。",
         },
         "mpc": mpc_capabilities(),
+        "tls": tls_info(),
+        "upload": upload_crypto.describe(),
         "limits": {
             "parties": 2,
             "max_items_per_party": MAX_ITEMS,
@@ -343,7 +533,8 @@ def _normalize(text: str, mode: str) -> list[int]:
     return out
 
 
-def stage_text(role: str, text: str, mode: str = "raw", label: str = "") -> dict[str, Any]:
+def stage_text(role: str, text: str, mode: str = "raw", label: str = "",
+               encrypted: bool = False) -> dict[str, Any]:
     _cleanup_staged()
     if role not in {"alice", "bob"}:
         raise Psi2PError("role 只能是 alice 或 bob")
@@ -376,6 +567,7 @@ def stage_text(role: str, text: str, mode: str = "raw", label: str = "") -> dict
         "mode": mode,
         "label": str(label or "")[:120],
         "node": _env("PSI_NODE_NAME") or socket.gethostname(),
+        "encrypted": bool(encrypted),
     }
     with _LOCK:
         _STAGED[stage_id] = record
@@ -388,8 +580,50 @@ def stage_text(role: str, text: str, mode: str = "raw", label: str = "") -> dict
         "mode": mode,
         "expires_at": record["expires_at"],
         "node": record["node"],
+        "encrypted": bool(encrypted),
         "note": "只有本节点保存这份输入；控制面只收到 stage_id。",
     }
+
+
+def upload_public_key() -> dict[str, Any]:
+    """Node upload public key for browser-side envelope encryption."""
+    return upload_crypto.public_material()
+
+
+def stage_upload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Stage an upload that arrives as an encrypted envelope.
+
+    Plaintext uploads stay available only for local diagnostics and are
+    rejected by default.  The sample button still calls ``stage_text`` directly
+    because the sample is generated on the node and never crosses the network.
+    """
+    role = str(payload.get("role", "")).lower()
+    if role not in {"alice", "bob"}:
+        raise Psi2PError("role 只能是 alice 或 bob")
+    label = str(payload.get("label", ""))[:120]
+    mode = str(payload.get("mode", "raw")).lower()
+    envelope = payload.get("envelope")
+    if isinstance(envelope, dict):
+        try:
+            text = upload_crypto.open_envelope(envelope, role)
+        except ValueError as exc:
+            raise Psi2PError(str(exc)) from None
+        result = stage_text(role, text, mode, label, encrypted=True)
+        result["upload_alg"] = upload_crypto.ALG
+        return result
+    if upload_crypto.require_envelope():
+        raise Psi2PError(
+            "上传必须使用信封加密：浏览器先用节点公钥封装 AES 密钥，再上传密文。"
+            "请从 HTTPS 参与方页面提交，或显式设置 PSI2P_REQUIRE_ENVELOPE=0 仅供本机调试。")
+    raw_set = payload.get("set", payload.get("hashes"))
+    if raw_set is not None:
+        text = "\n".join(str(item) for item in raw_set)
+        mode = "raw"
+    else:
+        text = str(payload.get("text", ""))
+    result = stage_text(role, text, mode, label, encrypted=False)
+    result["upload_alg"] = "plaintext-debug"
+    return result
 
 
 def gs_snapshot(stage_id: str, a: int, b: int, bits: int,
@@ -509,6 +743,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         "log_tail": run["logs"][-8:],
         "error": run.get("error", ""),
         "staged_cleared": bool(run.get("staged_cleared")),
+        "transport_security": (result.get("transport_security") or {}),
     }
     if result:
         payload["result"] = result
@@ -574,6 +809,36 @@ def start_node_run(payload: dict[str, Any]) -> dict[str, Any]:
     command.extend(["--input-a" if role == "alice" else "--input-b", stage["path"]])
     if role == "bob":
         command.extend(["--connect-host", peer_host])
+    tls = tls_info()
+    tls_on = bool(payload.get("tls")) and bool(tls.get("enabled"))
+    if tls_on:
+        peer_pem = str(payload.get("tls_peer_cert") or "")
+        peer_pin = str(payload.get("tls_peer_fingerprint") or "").strip().lower()
+        if role == "alice":
+            command.extend(["--tls-server", "--tls-cert", tls["cert"], "--tls-key", tls["key"]])
+            if peer_pem.strip():
+                if len(peer_pin) != 64:
+                    raise Psi2PError("Alice 的 TLS 双向校验需要 Bob 的 SHA-256 证书指纹")
+                peer_path = os.path.join(workdir, "peer-bob.pem")
+                with open(peer_path, "w", encoding="ascii", newline="\n") as handle:
+                    handle.write(peer_pem)
+                command.extend([
+                    "--tls-peer-cert", peer_path,
+                    "--tls-peer-fingerprint", peer_pin,
+                ])
+        else:
+            if not peer_pem.strip() or len(peer_pin) != 64:
+                raise Psi2PError("Bob 的 TLS 启动需要 Alice 的证书和指纹")
+            peer_path = os.path.join(workdir, "peer-alice.pem")
+            with open(peer_path, "w", encoding="ascii", newline="\n") as handle:
+                handle.write(peer_pem)
+            command.extend([
+                "--tls-client", "--tls-cert", tls["cert"], "--tls-key", tls["key"],
+                "--tls-peer-cert", peer_path,
+                "--tls-peer-fingerprint", peer_pin,
+            ])
+    elif payload.get("tls"):
+        raise Psi2PError("节点未启用 TLS：" + str(tls.get("reason") or "未知原因"))
     log_handle = open(log_path, "wb")
     try:
         process = subprocess.Popen(
@@ -721,7 +986,27 @@ def relay_start(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         relay.start()
     except OSError as exc:
-        raise Psi2PError(f"中继监听失败：{exc}") from None
+        # A relay left over from an aborted run can still own this port.  Drop
+        # the stale one (same port, same process) and retry once; a port held
+        # by an unrelated program still fails loudly.
+        stale = ""
+        if listen_port:
+            with _LOCK:
+                for rid, item in _RELAYS.items():
+                    try:
+                        held = int(item["relay"].listen_port)
+                    except (TypeError, ValueError):
+                        continue
+                    if held == listen_port:
+                        stale = rid
+                        break
+        if not stale:
+            raise Psi2PError(f"中继监听失败：{exc}") from None
+        relay_stop(stale)
+        try:
+            relay.start()
+        except OSError as retry_exc:
+            raise Psi2PError(f"中继监听失败：{retry_exc}") from None
     relay_id = secrets.token_hex(8)
     with _LOCK:
         _RELAYS[relay_id] = {"relay": relay, "started_at": _now()}
@@ -772,8 +1057,9 @@ def _http_json(base: str, path: str, payload: dict[str, Any] | None = None,
         headers["X-PSI-Node-Token"] = token
     req = request.Request(url, data=data, headers=headers,
                           method="POST" if payload is not None else "GET")
+    opener = _https_opener(url)
     try:
-        with _OPENER.open(req, timeout=max(1.0, timeout)) as response:
+        with opener.open(req, timeout=max(1.0, timeout)) as response:
             body = response.read()
     except error.HTTPError as exc:
         try:
@@ -896,6 +1182,24 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "note": "pTPSI: the size test failed, so no PSI was started and the only output is bottom.",
             }
 
+    alice_tls: dict[str, Any] = {}
+    bob_tls: dict[str, Any] = {}
+    try:
+        alice_tls = (_http_json(alice_url, "/api/psi2p", timeout=10) or {}).get("tls") or {}
+        bob_tls = (_http_json(bob_url, "/api/psi2p", timeout=10) or {}).get("tls") or {}
+    except Psi2PError:
+        alice_tls = {}
+        bob_tls = {}
+    tls_requested = payload.get("tls", True) is not False
+    tls_ready = tls_requested and bool(alice_tls.get("enabled")) and bool(bob_tls.get("enabled"))
+    if tls_requested and not tls_ready:
+        raise Psi2PError(
+            "链路加密不可用："
+            f"Alice={alice_tls.get('reason') or '未返回证书'}；"
+            f"Bob={bob_tls.get('reason') or '未返回证书'}。"
+            "修复 openssl/证书后重试；如确需明文传输可显式传 tls=false。"
+        )
+
     alice_run = ""
     bob_run = ""
     relay_id = ""
@@ -908,6 +1212,9 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
             "transport": transport,
             "threads": threads,
             "timeout_s": timeout_s,
+            "tls": tls_ready,
+            "tls_peer_cert": bob_tls.get("cert_pem", "") if tls_ready else "",
+            "tls_peer_fingerprint": bob_tls.get("fingerprint", "") if tls_ready else "",
         }, timeout=20)
         alice_run = str(alice_start.get("run_id", ""))
         time.sleep(0.8)
@@ -940,6 +1247,9 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
             "transport": transport,
             "threads": threads,
             "timeout_s": timeout_s,
+            "tls": tls_ready,
+            "tls_peer_cert": alice_tls.get("cert_pem", "") if tls_ready else "",
+            "tls_peer_fingerprint": alice_tls.get("fingerprint", "") if tls_ready else "",
         }, timeout=20)
         bob_run = str(bob_start.get("run_id", ""))
 
@@ -1030,6 +1340,10 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "error": bob_now.get("error", ""),
             },
             "relay": relay_final if transport == "relay" else {"used": False},
+            "transport_security": (
+                (alice_now.get("transport_security") or bob_now.get("transport_security"))
+                if ok else {"mode": "tls" if tls_ready else "plain-tcp"}
+            ) or {"mode": "plain-tcp"},
             "privacy": {
                 "alice_holds": "only Alice's staged input",
                 "bob_holds": "only Bob's staged input",
@@ -1040,7 +1354,14 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                     ["stage_id", "host", "port", "status", "intersection cardinality"]
                 ),
                 "below_threshold_leaks_cardinality": False if threshold is not None else None,
-                "relay_sees": "PSI protocol bytes only" if transport == "relay" else "not used",
+                "relay_sees": (
+                    ("TLS bytes only" if tls_ready else "PSI protocol bytes only")
+                    if transport == "relay" else "not used"
+                ),
+                "transport": (
+                    "TLS 1.2+ mutual certificate pinning (Alice and Bob)"
+                    if tls_ready else "plain TCP"
+                ),
                 "relay_plaintext_inspected": False,
                 "relay_payload_logged": False,
             },

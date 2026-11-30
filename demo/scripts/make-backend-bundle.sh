@@ -42,6 +42,7 @@ tar -C "$DEMO_DIR" \
   --exclude='./distributed-nodes.json' \
   --exclude='./psi2p-nodes.json' \
   --exclude='./bin' \
+  --exclude='./state' \
   --exclude='./server.log' \
   --exclude='./server-*.log' \
   --exclude='./*.log' \
@@ -140,6 +141,12 @@ http://对方的后端IP:8788
   `demo/DISTRIBUTED.md` 的 `runtime-2204` loader 方案运行。
 - 对外开放 Web 端口时请限制来源 IP，或加反向代理/鉴权；不要把 1212/1213、1332/1333 暴露到公网。
 - 如果二进制缺少系统库，执行 `ldd ./bin/myPSI-frontend-patched` 查看缺失项。
+- 两方 PSI 的 HTTPS 证书和节点地址**不打包**：`demo/state/` 含私钥，`psi2p-nodes.json`
+  含实验室地址，二者都按机器单独生成/填写。需要 HTTPS 上传页时设置
+  `PSI_TLS_PORT`、`PSI_TLS_CERT`、`PSI_TLS_KEY`，并把两台节点的 `web.pem`
+  合并为 `demo/state/tls/trusted.pem`；步骤见 `demo/PSI2P_DEPLOY.md`。
+- 本包默认是 Qin-3 三方真实后端；两方 BlazingFastPSI 需要另外确认 `paper-psi`/`bin/alice`
+  和节点配置，不要把三方 8×100 与两方证据混写。
 EOF
 
 {

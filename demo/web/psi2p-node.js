@@ -14,6 +14,8 @@
     fileText: "",
     fileLabel: "",
     staged: null,
+    pubkey: null,
+    pubkeyError: "",
     busy: false,
   };
 
@@ -55,7 +57,7 @@
     const more = lines.length > 8 ? `\n  … 其余 ${lines.length - 8} 条` : "";
     $("preview").textContent = lines.length
       ? `去重后 ${lines.length.toLocaleString()} 条 · 编码：${modeText}\n${head}${more}`
-      : "文件只在当前浏览器里读取；不会上传到调度台。";
+      : "文件只在当前浏览器里读取；上传前会先用节点公钥加密。";
     $("stageBtn").disabled = state.busy || lines.length === 0;
     if (lines.length > MAX_ITEMS) {
       $("stageStatus").className = "node-status bad";
@@ -70,19 +72,59 @@
     box.innerHTML = text;
   }
 
+  function renderUploadFact() {
+    const box = $("uploadFact");
+    if (!box) return;
+    if (!window.isSecureContext || window.location.protocol !== "https:") {
+      box.innerHTML = "<b>上传通道</b><br>当前不是 HTTPS，浏览器端加密不可用。请改用节点的 HTTPS 地址打开本页。";
+      return;
+    }
+    if (!window.PsiEnvelope || !window.PsiEnvelope.ready()) {
+      box.innerHTML = "<b>上传通道</b><br>浏览器没有可用的 WebCrypto，无法完成信封加密。请换用较新的 Chrome / Edge。";
+      return;
+    }
+    if (!state.pubkey) {
+      box.innerHTML = "<b>上传通道</b><br>HTTPS（TLS）已启用；正在读取节点上传公钥…";
+      return;
+    }
+    const fingerprint = String(state.pubkey.fingerprint || "").slice(0, 16);
+    box.innerHTML = `<b>上传通道</b><br>HTTPS（TLS）+ 应用层信封加密：浏览器生成一次性 AES-256 密钥与 HMAC 密钥，正文用 AES-256-CTR 加密并做 HMAC-SHA256 完整性校验，密钥用节点公钥 RSA-OAEP 封装；节点收到的是密文。公钥指纹 ${fingerprint}…`;
+  }
+
+  async function loadPubkey() {
+    try {
+      const response = await fetch("/api/psi2p/node/pubkey", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || !data.key) throw new Error(data.error || `HTTP ${response.status}`);
+      state.pubkey = data;
+      state.pubkeyError = "";
+    } catch (error) {
+      state.pubkey = null;
+      state.pubkeyError = error.message;
+    }
+    renderUploadFact();
+    renderPreview();
+  }
+
   async function loadNode() {
     try {
       const response = await fetch("/api/psi2p", { cache: "no-store" });
       const data = await response.json();
       state.node = data.node || {};
       const binary = data.binary || {};
+      const tls = data.tls || {};
+      const tlsLine = tls.enabled
+        ? `\n节点间链路：TLS 1.2+ · 证书指纹 ${String(tls.fingerprint || "").slice(0, 16)}…（执行时与对端互相固定校验）`
+        : `\n节点间链路未加密：${tls.reason || "未生成节点证书"}`;
+      const uploadFact = $("uploadFact");
+      if (uploadFact) renderUploadFact();
       $("nodeChip").innerHTML = `本节点 <b>${escapeHtml(state.node.name || "unknown")}</b>`;
       if (binary.available) {
-        $("nodeBanner").className = "node-status ok";
-        $("nodeBanner").textContent = `本节点就绪：${state.node.name} · 两方 PSI 二进制可用（${binary.path}）`;
+        $("nodeBanner").className = "node-status " + (tls.enabled ? "ok" : "warn");
+        $("nodeBanner").textContent = `本节点就绪：${state.node.name} · 两方 PSI 二进制可用（${binary.path}）` + tlsLine;
       } else {
         $("nodeBanner").className = "node-status warn";
-        $("nodeBanner").textContent = `本节点在线，但两方 PSI 二进制未就绪：${binary.hint || binary.path || "未找到 alice"}`;
+        $("nodeBanner").textContent = `本节点在线，但两方 PSI 二进制未就绪：${binary.hint || binary.path || "未找到 alice"}` + tlsLine;
       }
     } catch (error) {
       $("nodeBanner").className = "node-status bad";
@@ -106,16 +148,26 @@
       status(`单方最多 ${MAX_ITEMS.toLocaleString()} 条；请先抽样。`, "bad");
       return;
     }
+    if (!window.PsiEnvelope || !window.PsiEnvelope.ready()) {
+      status("当前页面无法在浏览器端加密。请用 HTTPS 地址打开本页（或 localhost）后重试。", "bad");
+      return;
+    }
+    if (!state.pubkey) await loadPubkey();
+    if (!state.pubkey) {
+      status("节点上传公钥不可用：" + (state.pubkeyError || "未知原因"), "bad");
+      return;
+    }
     state.busy = true;
     $("stageBtn").disabled = true;
-    status(`正在写入本节点…（${lines.length.toLocaleString()} 条）`);
+    status(`正在本机加密并上传…（${lines.length.toLocaleString()} 条）`);
     try {
+      const envelope = await window.PsiEnvelope.seal(text, state.role, state.pubkey.key);
       const response = await fetch("/api/psi2p/node/stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           role: state.role,
-          text,
+          envelope,
           mode: detectMode(lines),
           label: state.fileLabel || "pasted",
         }),
@@ -124,9 +176,9 @@
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       state.staged = data;
       $("stagedId").textContent = data.stage_id;
-      $("stagedMeta").textContent = `角色 ${data.role} · ${Number(data.count).toLocaleString()} 条 · 节点 ${data.node} · 30 分钟内有效，运行后立即删除`;
+      $("stagedMeta").textContent = `角色 ${data.role} · ${Number(data.count).toLocaleString()} 条 · 节点 ${data.node} · 信封加密 ${data.encrypted ? "已启用" : "未启用"} · 30 分钟内有效，运行后立即删除`;
       $("stagedBox").classList.remove("hidden");
-      status("已写入本节点。把 stage_id 交给调度台；计算结束后本节点会自动删除暂存。", "ok");
+      status("已在本机用 AES-256-CTR + HMAC-SHA256 加密后上传；节点收到密文，校验完整性后才解密，并只把 32 位哈希写入暂存。把 stage_id 交给调度台；计算结束后本节点会自动删除暂存。", "ok");
     } catch (error) {
       status("上传失败：" + error.message, "bad");
     } finally {
@@ -269,6 +321,7 @@
     });
     $("modeSelect").addEventListener("change", renderPreview);
     renderPreview();
+    loadPubkey();
     loadNode();
   }
 

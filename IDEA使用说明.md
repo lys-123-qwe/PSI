@@ -42,13 +42,22 @@ sources/          myPSI-Qin-3 与 libOTe 源码/依赖副本
 | `demo/thirdparty/ptpsi-ccs23/fcount/F-count-SPDZ.runtime.mpc.in` | 官方 F-count 的运行时代码生成模板：补 `P2_count` 和每轮桶长度 |
 | `demo/thirdparty/ptpsi-ccs23/fcount/run_fcount.py` | 生成 GS 风格桶、编译并运行官方 F-count 结构 |
 | `demo/web/psi2p.html` / `demo/web/psi2p.js` | 两方 `/real` 页：GS 引擎、MPC 执行方式、通过/`⊥` 结果 |
+| `demo/web/psi2p-node.html` / `demo/web/psi2p-node.js` | 单方节点页：本节点上传、`stage_id`、TLS 证书指纹 |
+| `demo/server/psi2p.py` | 两方双节点编排：暂存、TLS 证书下发、节点启动、结果汇总、清理 |
+| `demo/thirdparty/blazingfast-psi/tls_bridge.py` | 节点间 TLS 1.2+ 桥：双向证书固定，PSI 二进制不改 |
+| `demo/thirdparty/blazingfast-psi/loopback_bind.c` | TLS 模式把 PSI 二进制监听强制改到回环，避免绕过 TLS |
+| `demo/thirdparty/blazingfast-psi/run_psi.py` | 单方运行器：只读本方输入，支持 TLS server/client |
 | `demo/web/real.html` | 三方真实文件模式 `/real3` |
 | `demo/web/node.html` | 参与方节点上传页 `/node`，只上传自己的集合并返回 `staged_id` |
 | `demo/server/node_agent.py` | 单角色节点代理：暂存本角色哈希、启动本角色 C++ 进程、回报状态 |
 | `demo/server/distributed.py` | 分布式控制面：只下发任务和读取状态，直传/各方自传模式不接收集合 |
-| `demo/server/component.py` | 平台组件清单、版本查询和演示注册表 |
-| `demo/web/component.html` | `/component` 组件版本、输入输出、容量和网络端口 |
-| `demo/scripts/batch_test.py` | 8 组 × 100 条真实/回放回归测试 |
+| `demo/server/component.py` | 平台组件清单、版本查询、演示注册表、按组件区分验收证据、接入包导出 |
+| `demo/web/component.html` / `demo/web/component.js` | `/component` 组件版本、变更记录、输入输出、超限策略、验收证据、生命周期与接入包 |
+| `demo/scripts/batch_test.py` | 8 组 × 100 条三方真实/回放回归测试，默认写脱敏报告 |
+| `demo/scripts/psi2p_tls_check.py` | 两方 TLS 端到端验收：100×100、p2p 通过、relay 拒绝、清理与证书固定 |
+| `demo/scripts/verify_component.py` | 一条命令核对组件列表、两份证据、未知组件 404 与接入包内容 |
+| `demo/data/batch-report.json` | 三方 8 组 × 100 条验收证据（已脱敏，不含 IP/路径） |
+| `demo/data/psi2p-tls-report.json` | 两方 TLS 验收证据（与三方证据分开统计） |
 
 如果 IDEA 的项目树里看不到新文件：`File -> Reload from Disk`；仍然看不到时，确认打开的是项目根目录（含 `PSI-Demo.iml` 的目录），不是只打开了 `demo` 子目录。
 
@@ -160,6 +169,7 @@ http://<地址>:8787/component  平台组件清单与版本（?name=blazingfast-
 
 ```powershell
 python demo\scripts\batch_test.py --mode auto --control http://127.0.0.1:8787
+python demo\scripts\psi2p_tls_check.py --control http://127.0.0.1:8787
 python work\test_distributed_control.py
 node work\test_distributed_ui.js
 ```
@@ -175,9 +185,21 @@ node work\test_distributed_ui.js
 
 1. LYS（Alice）：`sudo systemctl restart psi-demo`，二进制在 `~/psi-demo/paper-psi/src/alice`；
 2. new1（Bob）：`bash ~/psi-demo/PSI-Backend/start-new1-2p.sh`，二进制在 `<demo>/bin/alice`；
-3. 两边都用 `http://<节点>:<端口>/api/psi2p` 自检 `binary.available=true`；
-4. 浏览器打开 `http://59.70.82.96:8787/orchestrate`：自动编排 → 各自填样例并上传 → 选 P2P/云中转 → 运行；
-5. 期望：100 条样例交集 `50`；中转模式额外显示中继字节且 `plaintext_inspected=false`。
+3. 两边都用 HTTPS 自检 `binary.available=true`：
+   `https://59.70.82.96:8443/api/psi2p`、`https://59.70.82.129:8444/api/psi2p`，
+   服务端请求时用 `demo/state/tls/trusted.pem`；
+4. Alice 上传页 `https://59.70.82.96:8443/psi2p/node?role=alice`，Bob 上传页
+   `https://59.70.82.129:8444/psi2p/node?role=bob`；自签证书首次打开点“继续访问”。
+   各自上传后把 `stage_id` 填到 `http://59.70.82.96:8787/psi2p`；
+   旧版 `/orchestrate` 的浏览器直传已统一停用，只用于查看编排；
+5. 控制台“生成样例”会让两台节点各自本地生成 100 条数据，控制面只收 `stage_id`；
+6. 期望：100 条样例交集 `50`；中转模式额外显示中继字节且 `plaintext_inspected=false`。
+
+链路加密默认开启：两台节点在 `demo/state/tls/` 保存 web 证书和私钥，
+执行时互相固定 SHA-256 指纹；结果页应显示 `TLS 1.2+`、具体 cipher 和
+“双向证书固定”。浏览器到节点的上传也走 HTTPS，并在浏览器内先用节点公钥做
+RSA-OAEP + AES-256-CTR/HMAC-SHA256 信封加密；控制面到节点走 HTTPS，并用
+`trusted.pem` 校验。任一端证书不可用会直接失败，不会静默退回明文。
 
 IDEA 运行配置：
 

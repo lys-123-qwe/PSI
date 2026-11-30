@@ -448,6 +448,7 @@ def _node_snapshot(role: int, node: dict[str, Any], status: dict[str, Any]) -> d
         "ready_for_p0": bool(status.get("ready_for_p0")),
         "decision": status.get("decision"),
         "intersection_size": status.get("intersection_size"),
+        "staged_cleared": bool(status.get("staged_cleared")),
         "offline_s": status.get("offline_s"),
         "share_s": status.get("share_s"),
         "intersection_s": status.get("intersection_s"),
@@ -778,6 +779,7 @@ def _run(payload: dict[str, Any]) -> dict[str, Any]:
                 "total_s": all_snapshots[role].get("total_s"),
                 "comm_mb": all_snapshots[role].get("comm_mb"),
                 "decision": all_snapshots[role].get("decision"),
+                "staged_cleared": bool(all_snapshots[role].get("staged_cleared")),
                 "log_tail": all_snapshots[role].get("log_tail") or [],
             }
             for role in (0, 1, 2)

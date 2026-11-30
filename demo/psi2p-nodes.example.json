@@ -1,7 +1,7 @@
 {
-  "alice": {"name": "alice-node", "url": "http://192.0.2.10:8787", "advertise_host": "192.0.2.10"},
-  "bob": {"name": "bob-node", "url": "http://192.0.2.11:8788", "advertise_host": "192.0.2.11"},
-  "relay": {"name": "relay", "url": "http://192.0.2.10:8787", "advertise_host": "192.0.2.10"},
+  "alice": {"name": "alice-node", "url": "https://192.0.2.10:8443", "advertise_host": "192.0.2.10"},
+  "bob": {"name": "bob-node", "url": "https://192.0.2.11:8444", "advertise_host": "192.0.2.11"},
+  "relay": {"name": "relay", "url": "https://192.0.2.10:8443", "advertise_host": "192.0.2.10"},
   "port": 19100,
   "relay_port": 19101,
   "threads": 8,

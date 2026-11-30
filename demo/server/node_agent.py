@@ -157,6 +157,21 @@ def _cleanup_staged() -> None:
                 pass
 
 
+def _drop_staged(staged_id: str) -> bool:
+    """Delete one staged file as soon as its run reaches a terminal state."""
+    if not staged_id:
+        return False
+    with _LOCK:
+        item = _STAGED.pop(str(staged_id), None)
+    if item is None:
+        return False
+    try:
+        os.unlink(item["path"])
+    except OSError:
+        pass
+    return True
+
+
 def _stage_dir() -> str:
     """Private per-node staging directory.
 
@@ -502,21 +517,27 @@ def _finish(run_id: str, code: int | None) -> None:
         run["ended_at"] = _now()
         run["returncode"] = code
         run["elapsed"] = round(run["ended_at"] - run["started_at"], 2)
+        done = False
         if run.get("cancelled"):
-            run["state"] = "cancelled"
-            run["message"] = "已取消"
+            state, message = "cancelled", "已取消"
+        elif code not in (0, None):
+            state, message = "failed", f"后端退出码 {code}"
+        elif run.get("role") == 0 and not run.get("decision"):
+            state, message = "failed", "P0 退出但未输出 accept/reject，请检查日志"
+        else:
+            state, message = "done", "完成"
+            done = True
+        staged_id = str(run.get("staged_id") or "")
+    cleared = _drop_staged(staged_id) if staged_id else False
+    with _LOCK:
+        run = _RUNS.get(run_id)
+        if run is None:
             return
-        if code not in (0, None):
-            run["state"] = "failed"
-            run["message"] = f"后端退出码 {code}"
-            return
-        if run.get("role") == 0 and not run.get("decision"):
-            run["state"] = "failed"
-            run["message"] = "P0 退出但未输出 accept/reject，请检查日志"
-            return
-        run["state"] = "done"
-        run["message"] = "完成"
-        if run.get("role") == 0 and run.get("out_file") and os.path.isfile(run["out_file"]):
+        run["state"] = state
+        run["message"] = message
+        if staged_id:
+            run["staged_cleared"] = cleared
+        if done and run.get("role") == 0 and run.get("out_file") and os.path.isfile(run["out_file"]):
             try:
                 with open(run["out_file"], "r", encoding="utf-8") as handle:
                     hashes = [line.strip() for line in handle if line.strip()]
@@ -671,6 +692,7 @@ def start(payload: dict[str, Any]) -> dict[str, Any]:
         "elapsed": 0.0,
         "input_count": len(values),
         "staged_id": staged_id,
+        "staged_cleared": False,
         "n_log": n_log,
         "threshold": threshold,
         "port_base": port_base,

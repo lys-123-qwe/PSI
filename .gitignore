@@ -33,3 +33,6 @@ demo/backend.env
 
 # 本地留存的 Linux ELF 编译产物（体积大、平台相关，不提交）
 demo/bin/
+
+# 节点本地 TLS 私钥与暂存文件（绝不入库/入包）
+demo/state/

@@ -2,7 +2,7 @@
   "schema": "psi-component/v1",
   "name": "ptpsi-qin3",
   "display_name": "三方概率门限 PSI（Qin-3）",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "protocol": "myPSI-Qin-3 / 3-party probabilistic threshold PSI",
   "paper": {
     "title": "Efficient Multiparty Probabilistic Threshold Private Set Intersection",
@@ -14,7 +14,12 @@
     "arch": "x86_64",
     "entry": "frontend.exe",
     "language": "C++14",
-    "crypto": ["libOTe IKNP", "NTL", "GMP", "Boost"],
+    "crypto": [
+      "libOTe IKNP",
+      "NTL",
+      "GMP",
+      "Boost"
+    ],
     "ntl": {
       "used": true,
       "purpose": "有限域/大整数运算（门限多项式与份额）"
@@ -73,7 +78,11 @@
       },
       "peer_hosts": {
         "type": "object",
-        "keys": ["0", "1", "2"],
+        "keys": [
+          "0",
+          "1",
+          "2"
+        ],
         "description": "P0/P1/P2 的可达地址，由节点代理注入 MYPSI_HOST_P0/P1/P2"
       }
     },
@@ -98,7 +107,10 @@
   "outputs": {
     "decision": {
       "type": "string",
-      "enum": ["accept", "reject"],
+      "enum": [
+        "accept",
+        "reject"
+      ],
       "description": "达到门限为 accept；否则 reject（协议输出 ⊥）"
     },
     "intersection_size": {
@@ -111,7 +123,13 @@
     },
     "metrics": {
       "type": "object",
-      "fields": ["offline_s", "share_s", "intersection_s", "total_s", "comm_mb"]
+      "fields": [
+        "offline_s",
+        "share_s",
+        "intersection_s",
+        "total_s",
+        "comm_mb"
+      ]
     }
   },
   "limits": {
@@ -133,7 +151,15 @@
   "network": {
     "port_base_env": "MYPSI_PORT_BASE",
     "bind_host_env": "MYPSI_BIND_HOST",
-    "role_host_env": ["MYPSI_HOST_P0", "MYPSI_HOST_P1", "MYPSI_HOST_P2"],
+    "role_host_env": [
+      "MYPSI_HOST_P0",
+      "MYPSI_HOST_P1",
+      "MYPSI_HOST_P2"
+    ],
+    "transport_security": {
+      "tls": false,
+      "note": "三方 Qin-3 节点间传的是 128-bit 哈希份额/协议消息，当前演示未额外套 TLS；生产部署建议节点间加 mTLS 或 VPN 隧道。两方 BlazingFastPSI 已启用 TLS 1.2+ 双向证书固定。"
+    },
     "ports": {
       "p0_to_p1": "base+12",
       "p0_to_p2": "base+13",
@@ -147,10 +173,18 @@
     "hash_only": true,
     "threshold_mode": "probabilistic",
     "reject_outputs_elements": false,
+    "transport": "三方协议消息（128-bit 哈希份额）；节点间 mTLS/VPN 属部署层加固项",
+    "relay_sees": "直传/各方自传不经过控制面；兼容转发模式下控制面临时接收 128-bit 哈希，不保留交集元素",
+    "relay_mode": "兼容转发只用于浏览器无法直连节点的网络；现场隐私演示请用各方自传/直传",
+    "staged_cleanup": "运行进入终态后，各节点删除本角色的 staged 文件；未运行的暂存按 TTL 清理",
     "note": "每个节点只持有自己的哈希集合；控制台只下发任务和读取状态。"
   },
   "deployment": {
-    "mode": ["single-machine", "distributed-3-node", "distributed-self-upload"],
+    "mode": [
+      "single-machine",
+      "distributed-3-node",
+      "distributed-self-upload"
+    ],
     "node_agent": "/api/node/start",
     "control_plane": "/api/distributed/run",
     "container_ready": false,
@@ -158,8 +192,13 @@
   },
   "versions": [
     {
-      "version": "1.3.0",
+      "version": "1.4.0",
       "status": "active",
+      "changes": "新增按组件区分的验收证据、版本变更展示、超限策略展示与组件接入包；运行结束后删除节点暂存文件"
+    },
+    {
+      "version": "1.3.0",
+      "status": "legacy",
       "changes": "新增注册查询、节点互通自检、长度/数量/位长约束块；暂存文件改为节点私有目录 0600"
     },
     {
@@ -172,5 +211,12 @@
       "status": "legacy",
       "changes": "单机三进程真实后端、真实文件输入/交集输出"
     }
-  ]
+  ],
+  "verification": {
+    "endpoint": "/api/component/evidence?name=ptpsi-qin3",
+    "batch_report": "data/batch-report.json",
+    "groups": 8,
+    "size": 100,
+    "note": "8 组 x 100 条真实分布式回归；前 4 组 accept，后 4 组 reject。物理节点 2 台，P0/P1 同居 LYS，P2 在 new1。"
+  }
 }

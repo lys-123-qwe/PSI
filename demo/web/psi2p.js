@@ -26,22 +26,17 @@
     box.innerHTML = text;
   }
 
-  async function probe(role, url) {
+  async function probe(role) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetch(url.replace(/\/$/, "") + "/api/psi2p", { cache: "no-store", signal: controller.signal });
+      const response = await fetch("/api/psi2p/probe?role=" + encodeURIComponent(role), { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
-      return {
-        ok: true,
-        url,
-        node: (data.node && data.node.name) || "unknown",
-        binary: !!(data.binary && data.binary.available),
-        path: (data.binary && data.binary.path) || "",
-      };
+      if (!data.ok) return { ok: false, url: data.url || "", error: data.error || "节点不可达" };
+      return data;
     } catch (error) {
-      return { ok: false, url, error: error.name === "AbortError" ? "超时" : error.message };
+      return { ok: false, url: "", error: error.name === "AbortError" ? "超时" : error.message };
     } finally {
       clearTimeout(timer);
     }
@@ -138,8 +133,8 @@
       meta.textContent = "正在探测 " + role + " 节点…";
     }
     if (!state.config) await loadConfig();
-    const alice = await probe("alice", state.config.alice.url);
-    const bob = await probe("bob", state.config.bob.url);
+    const alice = await probe("alice");
+    const bob = await probe("bob");
     state.nodes.alice = alice;
     state.nodes.bob = bob;
     renderNode("alice", alice);
@@ -154,7 +149,7 @@
     if (!info) return;
     dot.className = "dot " + (info.ok ? "ok" : "bad");
     if (info.ok) {
-      meta.innerHTML = `节点 <b>${esc(info.node)}</b> · ${esc(info.url)}<br />两方 PSI 二进制：${info.binary ? "就绪" : "未就绪"}`;
+      meta.innerHTML = `节点 <b>${esc(info.node)}</b> · ${esc(info.url)}<br />两方 PSI 二进制：${info.binary ? "就绪" : "未就绪"} · HTTPS 自签证书首次打开需手动信任`;
       link.href = info.url.replace(/\/$/, "") + `/psi2p/node?role=${role}`;
       link.textContent = `打开 ${role === "alice" ? "Alice" : "Bob"} 上传页 →`;
     } else {
@@ -193,7 +188,7 @@
     }
     setCheck(role, "正在向节点核对…");
     try {
-      const response = await fetch(node.url.replace(/\/$/, "") + "/api/psi2p/node/staged?id=" + encodeURIComponent(id), { cache: "no-store" });
+      const response = await fetch("/api/psi2p/staged?role=" + encodeURIComponent(role) + "&id=" + encodeURIComponent(id), { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       if (data.role !== role) throw new Error(`这个 stage_id 属于 ${data.role}，不能填在 ${role} 这里`);
@@ -202,6 +197,7 @@
     } catch (error) {
       setCheck(role, "核对失败：" + esc(error.message) + "（每个 stage_id 运行一次后即失效）", "bad");
     } finally {
+      renderSides();
       updateRunBtn();
     }
   }
@@ -248,6 +244,7 @@
     }
     state.busy = true;
     updateRunBtn();
+    flowRunning();
     $("resultPanel").classList.add("hidden");
     startTimer();
     try {
@@ -309,6 +306,8 @@
             ? `Alice ${Number(data.input_a).toLocaleString()} 条 · Bob ${Number(data.input_b).toLocaleString()} 条 · 交集 < k=${Number(data.threshold).toLocaleString()}，未达到门限，不返回基数`
             : `Alice ${Number(data.input_a).toLocaleString()} 条 · Bob ${Number(data.input_b).toLocaleString()} 条 · ${gs ? `GS ${gs.hits == null ? `MPC 比较位 1` : `${gs.hits}/${gs.rounds} 通过`}（τ=${gs.tau}），` : ""}${hasThreshold ? `交集 ≥ k=${Number(data.threshold).toLocaleString()}` : "精确 PSI"}`))
       : (data.error || "运行失败");
+    const tsec = data.transport_security || {};
+    const tlsOn = tsec.mode === "tls";
     const cells = [
       ["协议", data.protocol || "BlazingFastPSI"],
       ["门限 k", hasThreshold ? Number(data.threshold).toLocaleString() : "未启用"],
@@ -321,7 +320,10 @@
         ["GS 引擎", gs.engine === "mp-spdz-fcount" ? gs.protocol : "SHA-256 过滤比对"],
         ...(gs.circuit ? [["F-count 电路", `${gs.circuit} · ${gs.variable_buckets ? "变长桶/index" : "固定宽度"}`]] : []),
       ] : []),
-      ["传输", data.transport === "relay" ? "盲中继" : "P2P 直连"],
+      ["传输", data.transport === "relay" ? "盲中继（只转发 TLS 字节）" : "P2P 直连"],
+      ["链路加密", tlsOn
+        ? `${tsec.tls_version || "TLSv1.2+"} · ${tsec.cipher || "已握手"}${tsec.mutual ? " · 双向证书固定" : " · 服务器证书固定"}${tsec.plaintext_loopback_only ? " · 明文端口仅回环" : ""}`
+        : "明文 TCP"],
       ["调度台总耗时", `${Number(data.elapsed_s || 0).toFixed(2)}s`],
       ["Alice 节点", `${stateText(data.alice && data.alice.state)} · ${data.alice && data.alice.elapsed_s != null ? Number(data.alice.elapsed_s).toFixed(2) + "s" : "—"}`],
       ["Bob 节点", `${stateText(data.bob && data.bob.state)} · ${data.bob && data.bob.elapsed_s != null ? Number(data.bob.elapsed_s).toFixed(2) + "s" : "—"}`],
@@ -334,25 +336,83 @@
     $("privacyList").innerHTML = [
       `<li><b>收到</b>：${received.map(esc).join("、") || "stage_id / 状态 / 交集基数"}</li>`,
       `<li><b>没有收到</b>：任何一方的文件、元素或明文哈希（控制面是否收到集合：${privacy.control_plane_received_sets ? "是" : "否"}）</li>`,
-      `<li><b>中继</b>：${data.transport === "relay" ? `只转发字节，不解析（inspected=${privacy.relay_plaintext_inspected}，logged=${privacy.relay_payload_logged}）` : "未使用"}</li>`,
+      `<li><b>中继</b>：${data.transport === "relay" ? `只转发 TLS 字节，不解析（inspected=${privacy.relay_plaintext_inspected}，logged=${privacy.relay_payload_logged}）` : "未使用"}</li>`,
+      `<li><b>链路</b>：${tlsOn
+        ? `${tsec.tls_version || "TLSv1.2+"}（${tsec.cipher || "已握手"}），${tsec.mutual ? "Alice 与 Bob 互相校验证书指纹" : "Bob 校验 Alice 证书指纹"}；两端先握手再传 PSI 消息`
+        : "明文 TCP（仅限完全可信的本机回环调试）"}</li>`,
       `<li><b>暂存</b>：协议进程退出后，各节点删除自己的暂存文件（本页不保留任何输入）</li>`,
     ].join("");
+    renderFlow(data);
   }
 
   function stateText(value) {
     return { completed: "完成", failed: "失败", running: "运行中", starting: "启动中" }[value] || "—";
   }
 
-  async function stageSample(role, text) {
-    const node = state.nodes[role];
-    const response = await fetch(node.url.replace(/\/$/, "") + "/api/psi2p/node/stage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role, text, mode: "raw", label: "console-sample" }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    return data;
+  function setFlow(step, cls, text) {
+    const li = document.querySelector(`#flowSteps li[data-step="${step}"]`);
+    if (!li) return;
+    li.classList.remove("active", "done");
+    if (cls) li.classList.add(cls);
+    if (text) {
+      const desc = li.querySelector(".desc");
+      if (desc) desc.textContent = text;
+    }
+  }
+
+  function renderSides() {
+    for (const [role, id] of [["alice", "sideAliceMeta"], ["bob", "sideBobMeta"]]) {
+      const box = $(id);
+      if (!box) continue;
+      const staged = state.staged[role];
+      box.innerHTML = staged
+        ? `已暂存 <b>${Number(staged.count).toLocaleString()}</b> 条 · 节点 ${esc(staged.node)}<br />数据只在本机，未同步`
+        : "尚未暂存";
+    }
+  }
+
+  function flowIdle() {
+    for (const step of ["encrypt", "channel", "exchange", "result"]) setFlow(step, "", null);
+    setFlow("staged", "", "Alice / Bob 各自在本节点选择样本表并暂存；控制面收到 0 份数据。");
+    renderSides();
+  }
+
+  function flowRunning() {
+    setFlow("staged", "done", "两端已完成本地暂存；控制面只持有 stage_id，没有收到任何数据。");
+    setFlow("encrypt", "active", "两端正在本机读取暂存并做密码学编码…");
+    setFlow("channel", "active", "正在建立节点间 TLS 通道…");
+    setFlow("exchange", "", "等待通道就绪后交换协议密文。");
+    setFlow("result", "", "等待结果…");
+  }
+
+  function renderFlow(data) {
+    if (!data) return;
+    const tsec = data.transport_security || {};
+    const tlsOn = tsec.mode === "tls";
+    const gsRejected = Boolean(data.gs && !data.gs.accept);
+    const aNode = (data.alice && data.alice.node) || "Alice";
+    const bNode = (data.bob && data.bob.node) || "Bob";
+    setFlow("staged", "done",
+      `Alice ${Number(data.input_a || 0).toLocaleString()} 条 @ ${aNode}；Bob ${Number(data.input_b || 0).toLocaleString()} 条 @ ${bNode}；控制面收到 0 份数据。`);
+    if (!data.ok) {
+      setFlow("encrypt", "active", "执行未完成：" + (data.error || "节点未返回结果"));
+      for (const step of ["channel", "exchange", "result"]) setFlow(step, "", null);
+      return;
+    }
+    setFlow("encrypt", "done", "两端已各自在本机完成密码学编码；明文集合没有离开节点。");
+    setFlow("channel", "done", tlsOn
+      ? `TLS 通道已建立：${tsec.tls_version || "TLSv1.2+"} · ${tsec.cipher || "已握手"}${tsec.mutual ? " · 双向证书指纹固定" : ""}${tsec.plaintext_loopback_only ? " · 明文端口仅回环" : ""}`
+      : "明文 TCP（仅限受信任的本机回环调试）");
+    if (gsRejected) {
+      setFlow("exchange", "done", "GS 概率大小测试未通过，按协议直接输出 ⊥，没有启动 PSI，也没有交换集合数据。");
+      setFlow("result", "done", `结果：⊥（GS 未过门限 k=${Number(data.threshold || 0).toLocaleString()}）；两端暂存按策略保留到 TTL，便于重试。`);
+      return;
+    }
+    setFlow("exchange", "done", "通道中只传输协议密文（OKVS / VOLE / OT 消息），没有集合、元素或明文哈希。");
+    const cleared = Boolean(data.cleanup && data.cleanup.alice_staged_cleared && data.cleanup.bob_staged_cleared);
+    setFlow("result", "done", data.decision === "reject"
+      ? `结果：⊥（交集未达到门限 k=${Number(data.threshold || 0).toLocaleString()}），不返回基数；两端暂存${cleared ? "已删除" : "待确认"}。`
+      : `结果：交集基数 ${Number(data.intersection).toLocaleString()}${data.threshold != null ? `（≥ k=${Number(data.threshold).toLocaleString()}）` : ""}；两端暂存${cleared ? "已删除" : "待确认"}。`);
   }
 
   async function loadSample() {
@@ -363,16 +423,21 @@
     }
     state.busy = true;
     $("sampleBtn").disabled = true;
-    sampleBanner("正在分别写入两个节点…");
+    sampleBanner("正在让 Alice / Bob 节点各自在本地生成样例…");
     try {
-      const aliceText = Array.from({ length: 100 }, (_, i) => String(100000 + i)).join("\n");
-      const bobText = Array.from({ length: 100 }, (_, i) => String(100050 + i)).join("\n");
-      const a = await stageSample("alice", aliceText);
-      const b = await stageSample("bob", bobText);
+      const response = await fetch("/api/psi2p/sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      const a = data.alice;
+      const b = data.bob;
       $("stageAlice").value = a.stage_id;
       $("stageBob").value = b.stage_id;
       await Promise.all([verifyStage("alice"), verifyStage("bob")]);
-      sampleBanner("样例已分别写入 Alice / Bob 节点，stage_id 已填入。现在点“开始两方求交”。", "ok");
+      sampleBanner("样例已由两台节点各自生成（100 条 / 共同 50 条），明文没有经过调度台。现在点“开始两方求交”。", "ok");
     } catch (error) {
       sampleBanner("生成样例失败：" + esc(error.message), "bad");
     } finally {
@@ -385,6 +450,8 @@
   function conclusionText() {
     const data = state.result;
     if (!data) return "还没有运行结果。";
+    const tsec = data.transport_security || {};
+    const tlsOn = tsec.mode === "tls";
     return [
       "两方 pTPSI（GS 概率大小测试 + BlazingFastPSI）",
       data.decision === "reject"
@@ -399,7 +466,7 @@
       data.gs && data.gs.bands
         ? `GS 保证：交集 ≥ ${data.gs.bands.accept_at_least} 高概率通过；≤ ${data.gs.bands.reject_at_most} 高概率只回 ⊥；中间是论文模糊区（${data.gs.rounds} 轮，误判上界 ${(Number(data.gs.confidence.false_accept_max) * 100).toFixed(1)}%/${(Number(data.gs.confidence.false_reject_max) * 100).toFixed(1)}%）。`
         : `GS 保证：未启用门限。`,
-      `传输：${data.transport === "relay" ? "盲中继" : "P2P 直连"}；调度台总耗时 ${Number(data.elapsed_s || 0).toFixed(2)}s`,
+      `传输：${data.transport === "relay" ? "盲中继（只看到 TLS 字节）" : "P2P 直连"}；链路：${tlsOn ? `${tsec.tls_version || "TLSv1.2+"} + ${tsec.cipher || "已握手"} + ${tsec.mutual ? "双向" : "单向"}证书指纹固定` : "明文 TCP"}；调度台总耗时 ${Number(data.elapsed_s || 0).toFixed(2)}s`,
       `隐私边界：调度台只收到 stage_id、条数、状态和交集基数；未收到任何一方的集合或明文哈希。`,
       `暂存清理：${data.cleanup && data.cleanup.alice_staged_cleared && data.cleanup.bob_staged_cleared ? "两节点均已删除" : "见节点状态"}`,
       "说明：GS 阶段只在节点计算 ell 位哈希像，控制面不接收元素；GS 不通过时不会启动 PSI。完整 F-count/SPDZ 口径与三方 Qin-3 见性能页。",
@@ -465,6 +532,7 @@
     $("resultPanel").classList.add("hidden");
     $("resultBig").textContent = "—";
     banner("请两位参与方重新在各自上传页提交数据。", "warn");
+    flowIdle();
     updateRunBtn();
   }
 
@@ -495,6 +563,7 @@
     loadConfig().then(refreshNodes).catch((error) => {
       banner("读取两方配置失败：" + esc(error.message), "bad");
     });
+    flowIdle();
   }
 
   init();

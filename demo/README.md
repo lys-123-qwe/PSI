@@ -88,6 +88,26 @@ Windows 本地没有 Linux ELF 时，把 `remote-backend.example.txt` 复制成 
 - 低熵数据不要直接用裸 SHA-256：手机号/身份证可被字典攻击；生产要换 OPRF/加盐哈希（论文里的 OPRF 阶段）。
 - 三方进程都跑在同一台演示服务器上，这是“协议演示”，不是三方各自持机的真实部署。
 
+## 组件页与验收证据
+
+打开 `http://<服务器>:8787/component`。页面按组件区分证据，避免把三方数据贴到两方组件上：
+
+- `ptpsi-qin3`（三方概率门限）：`/api/component/evidence` 读取 `demo/data/batch-report.json`，展示 8 组 × 100 条真实分布式回归、门限 accept/reject、物理节点与 P0/P1 同居关系，以及每组运行后的暂存清理状态。
+- `blazingfast-psi-2p`（两方 TLS）：`/api/component/evidence?name=blazingfast-psi-2p` 读取 `demo/data/psi2p-tls-report.json`，展示 100×100、交集 50、p2p k=40 通过、relay k=60 输出 ⊥、TLSv1.3 双向证书固定、明文口仅回环、运行后两节点删除暂存。
+- 页面同时展示组件版本与变更、输入/输出/参数、超限报错策略、数据生命周期与隐私边界。
+- `GET /api/component/package?name=<组件名>` 返回平台接入包（manifest + `ADAPTER.md` + checksums）；`/component` 顶部有“下载接入包 (.zip)”按钮。
+- 两组证据分别生成：
+
+```bash
+python demo/scripts/batch_test.py --mode direct --control http://127.0.0.1:8787
+python demo/scripts/psi2p_tls_check.py --control http://127.0.0.1:8787
+python demo/scripts/verify_component.py --control http://127.0.0.1:8787
+```
+
+`verify_component.py` 会一次核对组件列表、两份证据、未知组件 404 和两个接入包内容，全部通过时退出码为 0。
+
+> 三方 Qin-3 节点间当前传的是 128-bit 哈希份额/协议消息，演示环境未额外套 TLS；生产部署建议在节点间加 mTLS 或 VPN 隧道。两方 BlazingFastPSI 已启用 TLS 1.2+ 双向证书固定。
+
 ## 在 IDEA 里运行
 
 直接用 IDEA 打开项目根目录（带 `PSI-Demo.iml` 的目录）。仓库不会提交 `.idea/`：
@@ -490,12 +510,21 @@ export PAPER_PSI_ALICE_BIN="$HOME/psi-demo/paper-psi/blazingfast/src/alice"
 
 ### 两方双节点（Alice / Bob 各持数据）
 
-`/psi2p` 是两方专用页面：Alice 和 Bob 各自打开自己节点上的 `/psi2p/node?role=alice|bob` 上传，
+`/psi2p` 是两方专用页面：Alice 和 Bob 各自打开自己节点上的 HTTPS 上传页
+（Alice `https://59.70.82.96:8443/psi2p/node?role=alice`，Bob `https://59.70.82.129:8444/psi2p/node?role=bob`），
 把自己的 `stage_id` 填到调度台即可运行；调度台只保存 `stage_id`、条数和交集基数。
-`/orchestrate` 仍保留为可拖拽编排的单人联调页。
-Alice/Bob 的上传按钮只请求各自节点，控制面只拿 `stage_id`；传输可选 P2P 直连或盲转发中继
-（中继只转发协议字节，`plaintext_inspected=false`）。接口、启动、端口和排错见
-`demo/PSI2P_DEPLOY.md`。这条路径只返回交集基数，不返回交集元素，也没有门限。
+`/orchestrate` 仍保留为可拖拽编排的查看页；旧版浏览器直传已统一停用，
+上传请走 `/psi2p` 的 HTTPS 参与方页面。
+Alice/Bob 的上传按钮只请求各自节点，浏览器到节点走 HTTPS，并在浏览器内先用节点公钥做
+RSA-OAEP + AES-256-CTR/HMAC-SHA256 信封加密；控制面通过 `trusted.pem` 只取
+节点状态和 `stage_id` 元数据，不从浏览器直连节点，也不接触上传内容。传输可选 P2P 直连或盲转发中继
+（中继只转发协议字节，`plaintext_inspected=false`）。节点间默认强制 TLS 1.2+：
+两端自签证书，执行时互相固定 SHA-256 指纹，Alice 的 PSI 二进制只监听回环，
+公网只开 TLS 桥端口；任一端证书不可用会直接报错，不静默降级。控制台的“生成样例”
+会让两台节点各自在本地生成 100 条数据，控制面仍只收 `stage_id`。自签证书首次在浏览器
+打开会提示“继续访问”，服务端互验不受影响。接口、启动、端口和排错见
+`demo/PSI2P_DEPLOY.md`，隐私细节见 `demo/PRIVACY.md`。这条路径只返回交集基数，
+不返回交集元素，也没有门限。
 ### 两方精确 PSI 论文对标（Blazing Fast PSI）
 
 性能页另有一张只读的橙色参考卡，数据来自论文 `Blazing Fast PSI from Improved OKVS and Subfield VOLE`：

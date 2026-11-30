@@ -5,12 +5,66 @@
   "component": "blazingfast-psi-2p",
   "version": "1.0.0",
   "nodes": [
-    {"id": "alice-data", "type": "data-source", "label": "Alice 数据", "role": "alice", "component": "blazingfast-psi-2p", "required": true},
-    {"id": "bob-data", "type": "data-source", "label": "Bob 数据", "role": "bob", "component": "blazingfast-psi-2p", "required": true},
-    {"id": "psi", "type": "algorithm", "label": "两方 PSI 组件", "component": "blazingfast-psi-2p", "version": "1.0.0", "required": true},
-    {"id": "result", "type": "sink", "label": "交集基数", "required": true}
+    {
+      "id": "alice-data",
+      "type": "data-source",
+      "label": "Alice 数据",
+      "role": "alice",
+      "component": "blazingfast-psi-2p",
+      "required": true
+    },
+    {
+      "id": "bob-data",
+      "type": "data-source",
+      "label": "Bob 数据",
+      "role": "bob",
+      "component": "blazingfast-psi-2p",
+      "required": true
+    },
+    {
+      "id": "psi",
+      "type": "algorithm",
+      "label": "两方 PSI 组件",
+      "component": "blazingfast-psi-2p",
+      "version": "1.2.0",
+      "required": true
+    },
+    {
+      "id": "result",
+      "type": "sink",
+      "label": "交集基数",
+      "required": true
+    }
   ],
-  "edges": [["alice-data", "psi"], ["bob-data", "psi"], ["psi", "result"]],
-  "transport": {"type": "parameter", "options": ["p2p", "relay"], "default": "p2p", "relay_node": "relay"},
-  "privacy": {"data_stays_on_node": true, "control_plane_sees_sets": false, "relay_sees": "protocol bytes only"}
+  "edges": [
+    [
+      "alice-data",
+      "psi"
+    ],
+    [
+      "bob-data",
+      "psi"
+    ],
+    [
+      "psi",
+      "result"
+    ]
+  ],
+  "transport": {
+    "type": "parameter",
+    "options": [
+      "p2p",
+      "relay"
+    ],
+    "default": "p2p",
+    "relay_node": "relay",
+    "security": "TLS 1.2+ with mutual SHA-256 certificate pinning"
+  },
+  "privacy": {
+    "data_stays_on_node": true,
+    "control_plane_sees_sets": false,
+    "relay_sees": "TLS bytes only",
+    "transport": "TLS 1.2+ mutual certificate pinning",
+    "staged_cleanup": "each node deletes its staged file when the PSI process exits"
+  }
 }

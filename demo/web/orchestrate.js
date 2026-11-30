@@ -156,6 +156,7 @@ async function stageRole(role) {
   const status = $(role + "StageStatus");
   const button = $(role + "StageBtn");
   try {
+    throw new Error("旧版直传已停用：新版上传要求浏览器端信封加密（AES-256-GCM + RSA-OAEP），请到 /psi2p 的 Alice / Bob 上传页提交。");
     const text = await readRoleText(role);
     if (!text.trim()) throw new Error(label + " 还没有数据");
     status.className = "stage-status";
@@ -362,6 +363,13 @@ function renderInfo(info) {
   nodeBox.innerHTML =
     `编排默认：<b>${escapeHtml(alice.name || "Alice")}</b> → <b>${escapeHtml(bob.name || "Bob")}</b> · ` +
     `组件 <code>${escapeHtml((info.component || {}).name || "blazingfast-psi-2p")}</code>`;
+  const secureNodes = /^https:/i.test(alice.url || "") || /^https:/i.test(bob.url || "");
+  $("aliceStageBtn").disabled = secureNodes;
+  $("bobStageBtn").disabled = secureNodes;
+  if (secureNodes) {
+    nodeBox.className = "stage-status warn";
+    nodeBox.innerHTML += "<br>当前是 HTTPS 上传通道：本旧版页不再从浏览器直传，请使用 <code>/psi2p</code> 的 Alice/Bob 节点上传页。";
+  }
 }
 
 function bindButtons() {

@@ -29,7 +29,7 @@
     .paste-box { min-height: 150px; width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
       background: rgba(2, 9, 16, 0.62); color: var(--text); font: 12px/1.6 "Cascadia Code", Consolas, monospace; resize: vertical; }
     .node-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-    .node-status { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.62); font-size: 12px; line-height: 1.8; color: var(--muted); }
+    .node-status { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(8, 21, 35, 0.62); font-size: 12px; line-height: 1.8; color: var(--muted); white-space: pre-line; }
     .node-status.ok { border-color: rgba(56, 225, 208, 0.36); background: rgba(56, 225, 208, 0.08); color: #c9fbf4; }
     .node-status.warn { border-color: rgba(255, 190, 90, 0.4); background: rgba(255, 190, 90, 0.08); color: #ffd9a0; }
     .node-status.bad { border-color: rgba(255, 120, 120, 0.35); background: rgba(255, 120, 120, 0.08); color: #ffb3b3; }
@@ -65,7 +65,7 @@
       <section class="node-hero">
         <div class="kicker">TWO-PARTY PSI / PARTY NODE</div>
         <h1>你的数据，<span>只留在你这台机器</span>。</h1>
-        <p>这个页面由本节点的服务直接提供。上传的文件只在你的浏览器里读取，提交后写入本机节点的临时目录；调度台只会收到一个 <code>stage_id</code>，拿不到文件、哈希或任何元素。运行开始时，本节点和对方节点直接建立 P2P 通道交换密码学消息，计算结束立即删除暂存文件。</p>
+        <p>这个页面由本节点的服务直接提供。上传的文件只在你的浏览器里读取，提交前会先用本节点公钥做信封加密（AES-256-CTR + HMAC-SHA256 + RSA-OAEP），节点收到的是密文；调度台只会收到一个 <code>stage_id</code>，拿不到文件、哈希或任何元素。运行开始时，本节点和对方节点直接建立 P2P 通道交换密码学消息，计算结束立即删除暂存文件。</p>
         <div class="role-banner">
           <span class="role-chip" id="roleChip"><b>Alice</b> · 数据方 A（接收方）</span>
           <span class="role-chip" id="nodeChip">正在读取本节点…</span>
@@ -94,11 +94,11 @@
             </select>
           </div>
           <div class="node-actions">
-            <button class="ghost ghost-small" id="sampleBtn" type="button">填入 100 条样例</button>
+            <button class="ghost ghost-small" id="sampleBtn" type="button">填入样例表（100 条）</button>
             <button class="ghost ghost-small" id="clearBtn" type="button">清空</button>
-            <button class="primary" id="stageBtn" type="button" disabled>只上传到本节点 →</button>
+            <button class="primary" id="stageBtn" type="button" disabled>加密并上传到本节点 →</button>
           </div>
-          <pre class="preview" id="preview">文件只在当前浏览器里读取；不会上传到调度台。</pre>
+          <pre class="preview" id="preview">文件只在当前浏览器里读取；上传前会先用节点公钥加密。</pre>
           <div class="node-status" id="stageStatus">等待选择文件或粘贴内容。</div>
         </section>
 
@@ -106,7 +106,8 @@
           <div class="panel-label">本节点边界</div>
           <ul class="fact-list">
             <li><b>谁能看到明文</b><br>只有你和你自己的这台节点。调度台页面不接触内容。</li>
-            <li><b>计算时发生什么</b><br>本节点启动协议的一半，和对方节点通过 P2P 端口交换密码学消息；消息里没有可直接读出的名单。</li>
+            <li id="uploadFact"><b>上传通道</b><br>正在检测 HTTPS 与信封加密…</li>
+            <li><b>计算时发生什么</b><br>本节点启动协议的一半，在本地完成编码与密码学编码，再和对方节点建立 TLS 通道交换协议密文；消息里没有可直接读出的名单。</li>
             <li><b>计算后</b><br>协议进程一退出，本节点立即删除暂存文件；同一个 <code>stage_id</code> 只能用一次。</li>
             <li><b>结果是什么</b><br>两方精确 PSI 只输出交集基数，不返回交集元素，也没有门限 <code>⊥</code>。</li>
           </ul>
@@ -123,6 +124,7 @@
       </div>
     </main>
   </div>
+  <script src="/static/psi2p-envelope.js"></script>
   <script src="/static/psi2p-node.js"></script>
 </body>
 </html>

@@ -18,18 +18,49 @@ import json
 import math
 import os
 import secrets
+import ssl
 from typing import Any
 from urllib import request
 
 
+_DEMO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CA_BUNDLE = os.path.join(_DEMO, "state", "tls", "trusted.pem")
+_OPENERS: dict[str, Any] = {}
+
+
+def _opener(url: str):
+    if not str(url).lower().startswith("https://"):
+        return request.build_opener(request.ProxyHandler({}))
+    bundle = os.environ.get("PSI2P_CA_BUNDLE") or _CA_BUNDLE
+    if not os.path.isfile(bundle):
+        raise RuntimeError("缺少 HTTPS 信任包 demo/state/tls/trusted.pem")
+    key = "%s:%s" % (os.path.abspath(bundle), os.path.getmtime(bundle))
+    opener = _OPENERS.get(key)
+    if opener is None:
+        context = ssl.create_default_context(cafile=bundle)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_REQUIRED
+        if hasattr(ssl, "TLSVersion"):
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+        opener = request.build_opener(
+            request.ProxyHandler({}), request.HTTPSHandler(context=context))
+        _OPENERS.clear()
+        _OPENERS[key] = opener
+    return opener
+
+
 def _post(url: str, payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    token = os.environ.get("PSI_NODE_TOKEN", "")
+    if token:
+        headers["X-PSI-Node-Token"] = token
     req = request.Request(
         url.rstrip("/") + "/api/psi2p/node/gs",
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
-    with request.urlopen(req, timeout=timeout) as response:
+    with _opener(url).open(req, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 

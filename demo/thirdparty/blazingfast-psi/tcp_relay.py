@@ -145,10 +145,18 @@ class TcpRelay:
     def stop(self) -> None:
         self._stop.set()
         if self._listen is not None:
+            # close() alone does not wake a thread blocked in accept(); the
+            # kernel keeps the listening socket (and the port) alive until the
+            # blocked call returns.  shutdown() forces that wake-up.
+            try:
+                self._listen.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 self._listen.close()
             except OSError:
                 pass
+            self._listen = None
         with self._lock:
             sockets = list(self._pairs.keys())
         for sock in sockets:

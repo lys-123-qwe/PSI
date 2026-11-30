@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from typing import Any
@@ -72,6 +73,56 @@ def group_threshold(group: dict[str, Any], accepted: bool) -> int:
 
 def group_expectation(group: dict[str, Any], threshold: int) -> str:
     return "accept" if int(group["common"]) >= threshold else "reject"
+
+
+def _redact(text: Any) -> str:
+    value = str(text or "")
+    value = re.sub(r"https?://[^\s,;]+", "<node>", value)
+    value = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b", "<host>", value)
+    return value
+
+
+def sanitize_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Keep acceptance evidence, drop lab paths, control URLs and hostnames."""
+    probe = report.get("probe") or {}
+    records = []
+    for item in report.get("records") or []:
+        if not isinstance(item, dict):
+            continue
+        records.append({
+            "group": item.get("group"),
+            "scenario": item.get("scenario"),
+            "sizes": item.get("sizes"),
+            "common": item.get("common"),
+            "threshold": item.get("threshold"),
+            "expected": item.get("expected"),
+            "decision": item.get("decision"),
+            "intersection_size": item.get("intersection_size"),
+            "wall_s": item.get("wall_s"),
+            "total_s": item.get("total_s"),
+            "comm_mb": item.get("comm_mb"),
+            "staged_cleared": item.get("staged_cleared"),
+            "passed": bool(item.get("passed")),
+            "problems": [_redact(problem) for problem in (item.get("problems") or [])],
+        })
+    return {
+        "generated_at": report.get("generated_at"),
+        "mode": report.get("mode"),
+        "groups": report.get("groups"),
+        "size": report.get("size"),
+        "passed": report.get("passed"),
+        "failed": report.get("failed"),
+        "probe": {
+            "configured": bool(probe.get("configured")),
+            "enabled": bool(probe.get("enabled")),
+            "ok": bool(probe.get("ok")),
+            "physical_nodes": probe.get("physical_nodes"),
+            "topology_mode": probe.get("topology_mode"),
+            "co_located": probe.get("co_located") or [],
+            "error": _redact(probe.get("error")),
+        },
+        "records": records,
+    }
 
 
 def http_json(method: str, url: str, payload: dict[str, Any] | None = None,
@@ -204,6 +255,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=1800.0)
     parser.add_argument("--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                       "data", "batch-report.json"))
+    parser.add_argument("--raw-report", action="store_true",
+                        help="保留 control URL、节点地址和路径；默认只写脱敏证据")
     parser.add_argument("--self-check", action="store_true", help="只校验生成的 8 组数据，不访问后端")
     args = parser.parse_args()
 
@@ -264,6 +317,11 @@ def main() -> int:
         passed = not problems
         failures += 0 if passed else 1
         metrics = result.get("metrics") or {}
+        topology = result.get("topology") or []
+        staged_cleared = (
+            all(bool(node.get("staged_cleared")) for node in topology if isinstance(node, dict))
+            if topology else None
+        )
         record = {
             "group": group["index"],
             "scenario": group["scenario"],
@@ -277,6 +335,7 @@ def main() -> int:
             "client_wall_s": result.get("_client_wall_s"),
             "total_s": metrics.get("total_s"),
             "comm_mb": metrics.get("comm_mb"),
+            "staged_cleared": staged_cleared,
             "run_id": result.get("run_id"),
             "passed": passed,
             "problems": problems,
@@ -298,6 +357,8 @@ def main() -> int:
         "failed": failures,
         "records": records,
     }
+    if not args.raw_report:
+        report = sanitize_report(report)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)

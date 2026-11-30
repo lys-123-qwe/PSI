@@ -1,5 +1,5 @@
 __pycache__/
 *.pyc
 data/out/
-data/batch-report.json
 data/component-registry.json
+data/batch-raw-*.json

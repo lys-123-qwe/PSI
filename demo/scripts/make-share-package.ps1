@@ -29,8 +29,14 @@ $rootItems = @(
     "SHARE.md",
     "remote-backend.example.txt",
     "BACKENDS.md",
+    "DISTRIBUTED.md",
+    "PSI2P_DEPLOY.md",
+    "PRIVACY.md",
     "PAPER_PATH.md",
     "BINARIES.md",
+    "psi2p-nodes.example.json",
+    "distributed-nodes.example.json",
+    "component",
     "server",
     "web",
     "data",
@@ -53,9 +59,10 @@ function Copy-PackageItem([string]$RelativePath) {
     }
     Get-ChildItem -LiteralPath $source -Recurse -File | ForEach-Object {
         $rel = $_.FullName.Substring($demoRoot.Length + 1)
-        if ($rel -match '(^|\\)(__pycache__|out|bin)(\\|$)') { return }
+        if ($rel -match '(^|\\)(__pycache__|out|bin|state)(\\|$)') { return }
         if ($_.Name -like "*.pyc" -or $_.Name -like "*.pyo") { return }
-        if ($_.Name -eq "remote-backend.txt") { return }
+        if ($_.Name -in @("remote-backend.txt", "psi2p-nodes.json", "distributed-nodes.json", "backend.env")) { return }
+        if ($_.Name -like "*.log" -or $_.Name -like "*.pid" -or $_.Name -like "*.bak*") { return }
         $dest = Join-Path $stage $rel
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
         Copy-Item -LiteralPath $_.FullName -Destination $dest

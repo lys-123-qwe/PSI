@@ -77,13 +77,19 @@ function renderIO(data) {
     `<tr><td><code>${escapeHtml(key)}</code></td><td>${escapeHtml(value.type || "")}</td>` +
     `<td>${escapeHtml(value.description || "")}</td></tr>`
   )).join("");
+  const policy = Array.isArray(constraints.error_policy) ? constraints.error_policy
+    : (Array.isArray((data.limits || {}).error_policy) ? data.limits.error_policy : []);
+  const policyHtml = policy.length
+    ? `<h3 style="margin-top:18px">超限与错误策略</h3><ul class="hint" style="margin:8px 0 0 18px">` +
+      policy.map((item) => `<li>${escapeHtml(item)}</li>`).join("") + `</ul>`
+    : "";
   $("ioContent").innerHTML =
     `<h3>输入与初始化参数</h3><p class="hint">${escapeHtml(inputs.sets && inputs.sets.items ? inputs.sets.items.description : "")}</p>` +
     `<p class="hint">约束：参与方 ${escapeHtml(constraints.parties || "—")} 个；` +
     `位长 ${escapeHtml(constraints.hash_bits || constraints.input_bits || "—")} bit；` +
     `单方运营上限 ${constraints.max_items_per_party ? fmt(constraints.max_items_per_party) + " 条" : "—"}；` +
     `硬上限 ${constraints.hard_max_items_per_party ? fmt(constraints.hard_max_items_per_party) + " 条" : "—"}；` +
-    capacityText + `。超限时按下方策略拒绝启动。</p>` +
+    capacityText + `。超限时按下方策略拒绝启动。</p>` + policyHtml +
     `<table class="manifest-table"><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>${paramRows}</tbody></table>` +
     `<h3 style="margin-top:18px">输出</h3>` +
     `<table class="manifest-table"><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>${outputRows}</tbody></table>`;
@@ -127,6 +133,145 @@ function renderManifest(data) {
     : "";
 }
 
+function renderVersions(data) {
+  const versions = data.versions || [];
+  const el = $("versionHistory");
+  if (!versions.length) {
+    el.innerHTML = `<p class="hint">清单未提供版本记录。</p>`;
+    return;
+  }
+  const current = data.selected_version || data.version;
+  const rows = versions.map((item) => {
+    const active = item.version === current;
+    return `<tr><td><code>${escapeHtml(item.version || "")}</code></td>` +
+      `<td>${active ? `<span style="color:var(--cyan)">当前</span>` : escapeHtml(item.status || "legacy")}</td>` +
+      `<td>${escapeHtml(item.changes || "")}</td></tr>`;
+  }).join("");
+  el.innerHTML =
+    `<table class="manifest-table"><thead><tr><th>版本</th><th>状态</th><th>变更</th></tr></thead><tbody>${rows}</tbody></table>` +
+    `<p class="hint">平台按版本选择组件；旧版本保留清单用于兼容与回滚。</p>`;
+}
+
+function renderPrivacy(data) {
+  const privacy = data.privacy || {};
+  const network = data.network || {};
+  const tsec = network.transport_security || {};
+  const deployment = data.deployment || {};
+  const resultScope = privacy.result_scope ||
+    ((data.outputs || {}).result_scope || {}).const || "交集基数 / ⊥";
+  const transport = tsec.tls_min
+    ? `TLS ${tsec.tls_min}+；双向固定 ${tsec.mutual ? "是" : "否"}；明文口仅回环 ${tsec.plaintext_loopback_only ? "是" : "否"}`
+    : (tsec.note || privacy.transport || "未声明");
+  const items = [
+    ["明文交换", privacy.plaintext_exchange === false ? "否" : (privacy.plaintext_exchange ? "是" : "清单未声明")],
+    ["控制面收到集合", privacy.control_plane_receives_sets === false ? "否" : "见模式说明"],
+    ["结果范围", resultScope],
+    ["中继可见", privacy.relay_sees || (network.relay && network.relay.sees) || "未使用"],
+    ["兼容转发", privacy.relay_mode || "未使用"],
+    ["暂存清理", privacy.staged_cleanup || "运行进入终态后删除本角色暂存"],
+    ["传输安全", transport],
+    ["部署形态", (deployment.mode || []).join(" / ") || "—"],
+  ];
+  $("privacyContent").innerHTML =
+    `<div class="component-grid">` +
+    items.map(([label, value]) => card(label, String(value))).join("") +
+    `</div>` +
+    (privacy.note ? `<p class="hint">${escapeHtml(privacy.note)}</p>` : "");
+}
+
+function renderPsi2pEvidence(data) {
+  const records = data.records || [];
+  const ok = records.filter((item) => item.passed).length;
+  const firstTls = (records.find((item) => item.tls_version) || {}).tls_version || "TLSv1.2+";
+  const cipher = (records.find((item) => item.cipher) || {}).cipher || "—";
+  const mutual = records.length > 0 && records.every((item) => item.mutual);
+  const loopback = records.length > 0 && records.every((item) => item.plaintext_loopback_only);
+  const cleared = records.length > 0 && records.every((item) => item.staged_cleared);
+  const envelope = records.length > 0 && records.every((item) => item.upload_envelope);
+  $("evidenceSummary").innerHTML = [
+    card("通过", `${ok}/${records.length || data.groups}`, "两方节点端到端"),
+    card("规模", `${fmt((data.size || {}).a)} × ${fmt((data.size || {}).b)}`, `交集 ${fmt(data.common)}；k=40 通过 / k=60 拒绝`),
+    card("链路", firstTls, cipher),
+    card("上传", envelope ? "信封加密" : "待确认", "AES-256-CTR + HMAC-SHA256"),
+    card("互认", mutual ? "双向证书固定" : "未全部通过", loopback ? "明文口仅回环" : "回环限制未确认"),
+    card("清理", cleared ? "运行后已删除" : "待确认", "两节点各自删除暂存"),
+    card("生成时间", data.generated_at || "—", "与三方 8×100 分开统计"),
+  ].join("");
+  const rows = records.map((item) => {
+    const color = item.passed ? "var(--cyan)" : "#ffb3b3";
+    return `<tr><td>${escapeHtml(item.transport)}</td>` +
+      `<td>${escapeHtml(`${item.size_a}/${item.size_b}`)}</td>` +
+      `<td>${escapeHtml(item.common)}</td><td>${escapeHtml(item.threshold)}</td>` +
+      `<td>${escapeHtml(item.expected)} → ${escapeHtml(item.decision)}</td>` +
+      `<td>${item.intersection == null ? "⊥" : escapeHtml(item.intersection)}</td>` +
+      `<td>${item.wall_s == null ? "—" : escapeHtml(Number(item.wall_s).toFixed(2) + "s")}</td>` +
+      `<td>${escapeHtml(item.tls_version || "—")}</td>` +
+      `<td>${item.upload_envelope ? "密文" : "明文"}</td>` +
+      `<td>${item.mutual ? "是" : "否"} / ${item.plaintext_loopback_only ? "是" : "否"}</td>` +
+      `<td>${item.staged_cleared ? "已删除" : "未确认"}</td>` +
+      `<td style="color:${color}">${item.passed ? "PASS" : "FAIL"}</td></tr>`;
+  }).join("");
+  $("evidenceTable").innerHTML =
+    `<table class="manifest-table"><thead><tr><th>模式</th><th>A/B 条数</th><th>交集</th><th>k</th>` +
+    `<th>期望 → 实际</th><th>输出</th><th>耗时</th><th>TLS</th><th>上传</th><th>双向/回环</th><th>暂存</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $("evidenceNote").textContent = data.note || "";
+}
+
+async function loadEvidence(name) {
+  const value = String(name || "");
+  const query = value && value !== "ptpsi-qin3" ? `?name=${encodeURIComponent(value)}` : "";
+  let data;
+  try {
+    const response = await fetch(`/api/component/evidence${query}`, { cache: "no-store" });
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  } catch (error) {
+    $("evidenceLabel").textContent = "验收证据";
+    $("evidenceSummary").innerHTML = card("验收报告", "读取失败", error.message);
+    $("evidenceTable").innerHTML = "";
+    $("evidenceNote").textContent = "组件清单已加载，但证据接口暂时不可用。";
+    return;
+  }
+  $("evidenceLabel").textContent = data.kind === "psi2p-tls"
+    ? "验收证据 · 两方 TLS 100 × 100"
+    : "验收证据 · 8 组 × 100 条";
+  if (!data.ok) {
+    $("evidenceSummary").innerHTML = card("验收报告", "未生成", data.hint || data.error || "");
+    $("evidenceTable").innerHTML = "";
+    $("evidenceNote").textContent = data.hint || data.error || "先运行对应验收脚本生成报告。";
+    return;
+  }
+  if (data.kind === "psi2p-tls") {
+    renderPsi2pEvidence(data);
+    return;
+  }
+  const clearedCount = (data.records || []).filter((item) => item.staged_cleared).length;
+  $("evidenceSummary").innerHTML = [
+    card("通过", `${data.passed}/${data.groups}`, "真实分布式节点上的端到端回归"),
+    card("规模", `${fmt(data.size)} 条/方`, `共 ${data.groups} 组；${data.physical_nodes || 2} 台物理节点`),
+    card("拓扑", data.topology_mode || "—", data.probe_ok ? "节点互通预检通过" : "预检未通过"),
+    card("同居角色", data.co_located || "—", "物理机与协议角色的对应关系"),
+    card("暂存清理", `${clearedCount}/${(data.records || []).length}`, "运行终态后节点删除本角色暂存"),
+    card("生成时间", data.generated_at || "—", data.mode ? `mode=${data.mode}` : ""),
+  ].join("");
+  const rows = (data.records || []).map((item) => {
+    const ok = item.passed ? "PASS" : "FAIL";
+    const color = item.passed ? "var(--cyan)" : "#ffb3b3";
+    return `<tr><td>${escapeHtml(item.group)}</td><td>${escapeHtml(item.scenario)}</td>` +
+      `<td>${escapeHtml(item.sizes ? `${item.sizes.a}/${item.sizes.b}/${item.sizes.c}` : "—")}</td>` +
+      `<td>${escapeHtml(item.common)}</td><td>${escapeHtml(item.threshold)}</td>` +
+      `<td>${escapeHtml(item.expected)} → ${escapeHtml(item.decision)}</td>` +
+      `<td>${item.intersection_size == null ? "—" : escapeHtml(item.intersection_size)}</td>` +
+      `<td>${item.wall_s == null ? "—" : escapeHtml(Number(item.wall_s).toFixed(2) + "s")}</td>` +
+      `<td>${item.staged_cleared ? "已删除" : "未确认"}</td>` +
+      `<td style="color:${color}">${ok}</td></tr>`;
+  }).join("");
+  $("evidenceTable").innerHTML =
+    `<table class="manifest-table"><thead><tr><th>组</th><th>场景</th><th>A/B/C 条数</th><th>交集</th>` +
+    `<th>门限 k</th><th>期望 → 实际</th><th>输出</th><th>耗时</th><th>暂存</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $("evidenceNote").textContent = data.note || "";
+}
+
 async function loadComponents() {
   const response = await fetch("/api/component/versions", { cache: "no-store" });
   const data = await response.json();
@@ -164,6 +309,8 @@ async function load(name, version) {
   renderSummary(data);
   renderIO(data);
   renderRoles(data);
+  renderVersions(data);
+  renderPrivacy(data);
   renderManifest(data);
   const select = $("versionSelect");
   const versions = data.available_versions || [];
@@ -172,6 +319,7 @@ async function load(name, version) {
   $("componentSelect").value = state.name;
   $("registryName").value = state.name;
   setUrl(state.name);
+  await loadEvidence(state.name);
 }
 
 async function register() {
@@ -268,6 +416,10 @@ async function boot() {
   });
   $("refreshBtn").addEventListener("click", () => load(state.name, state.version));
   $("downloadBtn").addEventListener("click", download);
+  $("packageBtn").addEventListener("click", () => {
+    const name = state.name || "ptpsi-qin3";
+    window.location.href = `/api/component/package?name=${encodeURIComponent(name)}`;
+  });
   $("registerBtn").addEventListener("click", register);
   $("copyCurlBtn").addEventListener("click", copyCurl);
   $("registryQueryBtn").addEventListener("click", loadRegistry);

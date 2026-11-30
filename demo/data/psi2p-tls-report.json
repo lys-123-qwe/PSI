@@ -1,0 +1,60 @@
+{
+  "generated_at": "2026-11-30 00:52:15",
+  "mode": "two-party-tls",
+  "groups": 2,
+  "size": {
+    "a": 100,
+    "b": 100
+  },
+  "common": 50,
+  "passed": 2,
+  "failed": 0,
+  "gate": "intersection >= k (TPSI threshold fallback); GS probabilistic test is exercised separately on /real",
+  "records": [
+    {
+      "transport": "p2p",
+      "size_a": 100,
+      "size_b": 100,
+      "common": 50,
+      "threshold": 40,
+      "expected": "accept",
+      "decision": "accept",
+      "intersection": 50,
+      "wall_s": 2.4,
+      "tls_version": "TLSv1.3",
+      "cipher": "TLS_AES_256_GCM_SHA384",
+      "upload_https": true,
+      "upload_ca": "trusted.pem",
+      "upload_envelope": true,
+      "upload_alg": "RSA-OAEP-256+A256CTR+HMAC-SHA256",
+      "mutual": true,
+      "plaintext_loopback_only": true,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "transport": "relay",
+      "size_a": 100,
+      "size_b": 100,
+      "common": 50,
+      "threshold": 60,
+      "expected": "reject",
+      "decision": "reject",
+      "intersection": null,
+      "wall_s": 2.41,
+      "tls_version": "TLSv1.3",
+      "cipher": "TLS_AES_256_GCM_SHA384",
+      "upload_https": true,
+      "upload_ca": "trusted.pem",
+      "upload_envelope": true,
+      "upload_alg": "RSA-OAEP-256+A256CTR+HMAC-SHA256",
+      "mutual": true,
+      "plaintext_loopback_only": true,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    }
+  ],
+  "note": "两方 BlazingFastPSI 端到端证据：Alice/Bob 通过 HTTPS 各自暂存，节点间 TLS 双向证书固定，PSI 明文口只监听回环；运行进入终态后两节点删除各自暂存。GS 概率门限在 /real 页面单独演示，本报告不冒充完整 2^20 pTPSI 论文成绩。"
+}

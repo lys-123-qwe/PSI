@@ -1,0 +1,187 @@
+{
+  "generated_at": "2026-11-30 09:26:13",
+  "mode": "direct",
+  "groups": 8,
+  "size": 100,
+  "passed": 8,
+  "failed": 0,
+  "probe": {
+    "configured": true,
+    "enabled": true,
+    "ok": true,
+    "physical_nodes": 2,
+    "topology_mode": "2-node",
+    "co_located": [
+      {
+        "node": "LYS",
+        "roles": [
+          0,
+          1
+        ]
+      }
+    ],
+    "error": ""
+  },
+  "records": [
+    {
+      "group": 1,
+      "scenario": "ad",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 60,
+      "threshold": 60,
+      "expected": "accept",
+      "decision": "accept",
+      "intersection_size": 60,
+      "wall_s": 1.04,
+      "total_s": 0.193586,
+      "comm_mb": 1.766,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 2,
+      "scenario": "ride",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 60,
+      "threshold": 60,
+      "expected": "accept",
+      "decision": "accept",
+      "intersection_size": 60,
+      "wall_s": 1.04,
+      "total_s": 0.184919,
+      "comm_mb": 1.766,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 3,
+      "scenario": "gene",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 60,
+      "threshold": 60,
+      "expected": "accept",
+      "decision": "accept",
+      "intersection_size": 60,
+      "wall_s": 1.04,
+      "total_s": 0.179646,
+      "comm_mb": 1.766,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 4,
+      "scenario": "ad",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 60,
+      "threshold": 60,
+      "expected": "accept",
+      "decision": "accept",
+      "intersection_size": 60,
+      "wall_s": 1.07,
+      "total_s": 0.180186,
+      "comm_mb": 1.766,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 5,
+      "scenario": "ride",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 40,
+      "threshold": 50,
+      "expected": "reject",
+      "decision": "reject",
+      "intersection_size": 0,
+      "wall_s": 1.04,
+      "total_s": 0.167388,
+      "comm_mb": 1.805,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 6,
+      "scenario": "gene",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 40,
+      "threshold": 50,
+      "expected": "reject",
+      "decision": "reject",
+      "intersection_size": 0,
+      "wall_s": 1.04,
+      "total_s": 0.171173,
+      "comm_mb": 1.805,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 7,
+      "scenario": "ad",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 40,
+      "threshold": 50,
+      "expected": "reject",
+      "decision": "reject",
+      "intersection_size": 0,
+      "wall_s": 1.04,
+      "total_s": 0.167519,
+      "comm_mb": 1.805,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    },
+    {
+      "group": 8,
+      "scenario": "ride",
+      "sizes": {
+        "a": 100,
+        "b": 100,
+        "c": 100
+      },
+      "common": 40,
+      "threshold": 50,
+      "expected": "reject",
+      "decision": "reject",
+      "intersection_size": 0,
+      "wall_s": 1.04,
+      "total_s": 0.176586,
+      "comm_mb": 1.805,
+      "staged_cleared": true,
+      "passed": true,
+      "problems": []
+    }
+  ]
+}

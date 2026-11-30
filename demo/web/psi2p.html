@@ -57,7 +57,24 @@
     .spin { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border: 2px solid rgba(255,255,255,.25);
       border-top-color: var(--cyan); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .side-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; }
+    .side-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(2, 9, 16, .34); }
+    .side-card b { display: block; font-size: 12px; margin-bottom: 6px; }
+    .side-card span { color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .side-arrow { color: var(--cyan); font-size: 11px; text-align: center; align-self: center; }
+    .dev-only { margin-top: 14px; border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; }
+    .dev-only summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+    .flow-steps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+    .flow-steps li { display: grid; grid-template-columns: 26px 150px 1fr; gap: 10px; align-items: baseline;
+      border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(2, 9, 16, .3); }
+    .flow-steps .idx { color: var(--muted); font-size: 11px; }
+    .flow-steps b { font-size: 12px; }
+    .flow-steps span.desc { color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .flow-steps li.active { border-color: rgba(56, 225, 208, .45); background: rgba(56, 225, 208, .06); }
+    .flow-steps li.done { border-color: rgba(56, 225, 208, .25); }
+    .flow-steps li.done .idx { color: var(--cyan); }
     @media (max-width: 960px) { .two-hero, .two-grid, .node-row { grid-template-columns: 1fr; } }
+    @media (max-width: 720px) { .side-grid { grid-template-columns: 1fr; } .flow-steps li { grid-template-columns: 22px 1fr; } .flow-steps li span.desc { grid-column: 2; } }
   </style>
 </head>
 <body>
@@ -181,12 +198,20 @@
         </section>
 
         <section class="panel">
-          <div class="panel-label">STEP 02 · 联调快捷方式</div>
-          <p class="hint" style="margin-top:0">没有第二台机器在场时，可用这个按钮把两份样例分别写到两个节点，再自动填入 stage_id。注意：当前浏览器会短暂持有两份样例明文，只用于联调，不作为隐私演示。</p>
-          <div class="two-actions">
-            <button class="ghost" id="sampleBtn">生成双方各 100 条样例并暂存</button>
+          <div class="panel-label">STEP 02 · 两端各自上传（数据不同步）</div>
+          <p class="hint" style="margin-top:0">Alice 和 Bob 各在自己的节点页面选择样本表或上传文件；数据只写进各自那台机器，调度台只回收一个 stage_id。执行前，控制面手里没有任何一方的数据。</p>
+          <div class="side-grid">
+            <div class="side-card"><b>Alice · 本机暂存</b><span id="sideAliceMeta">尚未暂存</span></div>
+            <div class="side-arrow">密文通道 ⇄</div>
+            <div class="side-card"><b>Bob · 本机暂存</b><span id="sideBobMeta">尚未暂存</span></div>
           </div>
-          <div class="banner" id="sampleBanner">样例交集固定 50 条：Alice 100000–100099，Bob 100050–100149。</div>
+          <details class="dev-only">
+            <summary>单机联调：浏览器代写两份样例（仅测试用，会绕过上面的“数据不同步”模型）</summary>
+            <div class="two-actions">
+              <button class="ghost" id="sampleBtn">生成双方各 100 条样例并暂存</button>
+            </div>
+            <div class="banner" id="sampleBanner">样例交集固定 50 条：Alice 100000–100099，Bob 100050–100149。</div>
+          </details>
           <div class="panel-label" style="margin-top:22px">调度台收到的信息</div>
           <ul class="privacy-box" style="list-style:none;padding:0;margin:0;background:transparent;border:0">
             <div style="color:var(--muted);font-size:12px;line-height:1.9">
@@ -198,6 +223,17 @@
           </ul>
         </section>
       </div>
+
+      <section class="panel" id="flowPanel" style="margin-top:18px">
+        <div class="panel-label">DATA FLOW · 两端各持数据，只交换密文</div>
+        <ol class="flow-steps" id="flowSteps">
+          <li data-step="staged"><span class="idx">01</span><b>本地暂存（未同步）</b><span class="desc">Alice / Bob 各自在本节点选择样本表并暂存；控制面收到 0 份数据。</span></li>
+          <li data-step="encrypt"><span class="idx">02</span><b>两端同时加密</b><span class="desc">执行开始时，两端各自读取本机暂存，在本机完成剩余编码与密码学编码（OKVS / VOLE / OT）。</span></li>
+          <li data-step="channel"><span class="idx">03</span><b>建立加密通道</b><span class="desc">两节点直接建立 TLS 通道，双向校验证书指纹；中继模式只盲转发字节。</span></li>
+          <li data-step="exchange"><span class="idx">04</span><b>只交换密文</b><span class="desc">通道里只有协议密文，没有集合、元素或明文哈希；控制面不参与数据交换。</span></li>
+          <li data-step="result"><span class="idx">05</span><b>只回结果</b><span class="desc">只返回交集基数（或 ⊥）与判定；运行结束两端立即删除暂存。</span></li>
+        </ol>
+      </section>
 
       <section class="panel hidden" id="resultPanel" style="margin-top:18px">
         <div class="panel-label">RESULT · 两方交集</div>

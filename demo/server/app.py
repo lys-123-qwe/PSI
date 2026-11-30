@@ -6,7 +6,9 @@ import argparse
 import json
 import mimetypes
 import os
+import ssl
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -95,6 +97,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _download(self, filename: str, body: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
         if length > MAX_BODY:
@@ -177,6 +190,24 @@ class Handler(BaseHTTPRequestHandler):
             name = (query.get("name") or [""])[0] or None
             self._json(200, component.versions(name=name))
             return
+        if path == "/api/component/evidence":
+            query = parse_qs(parsed.query)
+            name = (query.get("name") or [""])[0]
+            try:
+                self._json(200, component.evidence(name))
+            except ValueError as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/component/package":
+            query = parse_qs(parsed.query)
+            name = (query.get("name") or [""])[0]
+            try:
+                filename, body = component.package_zip(name)
+            except (ValueError, OSError, RuntimeError) as exc:
+                self._json(404, {"error": str(exc)})
+                return
+            self._download(filename, body, "application/zip")
+            return
         if path == "/api/component/registry":
             query = parse_qs(parsed.query)
             self._json(200, component.registry_query(
@@ -209,6 +240,23 @@ class Handler(BaseHTTPRequestHandler):
             except psi2p.Psi2PError as exc:
                 self._json(400, {"error": str(exc)})
             return
+        if path == "/api/psi2p/probe":
+            query = parse_qs(parsed.query)
+            try:
+                self._json(200, psi2p.probe_node((query.get("role") or [""])[0]))
+            except psi2p.Psi2PError as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/psi2p/staged":
+            query = parse_qs(parsed.query)
+            try:
+                self._json(200, psi2p.staged_remote(
+                    (query.get("role") or [""])[0],
+                    (query.get("id") or [""])[0],
+                ))
+            except psi2p.Psi2PError as exc:
+                self._json(404, {"error": str(exc)})
+            return
         if path == "/api/psi2p/node/staged":
             if not psi2p.authorized(self.headers):
                 self._json(401, {"error": "节点令牌无效"})
@@ -228,6 +276,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, psi2p.node_status((query.get("run_id") or [""])[0]))
             except psi2p.Psi2PError as exc:
                 self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/psi2p/node/pubkey":
+            try:
+                self._json(200, psi2p.upload_public_key())
+            except Exception as exc:  # noqa: BLE001 - key setup is environment-specific
+                self._json(503, {"error": str(exc)})
             return
         if path == "/api/psi2p/relay/status":
             if not psi2p.authorized(self.headers):
@@ -502,12 +556,9 @@ class Handler(BaseHTTPRequestHandler):
                         payload.get("challenges"),
                     ))
                 elif path == "/api/psi2p/node/stage":
-                    self._json(200, psi2p.stage_text(
-                        str(payload.get("role", "")).lower(),
-                        str(payload.get("text", "")),
-                        str(payload.get("mode", "raw")).lower(),
-                        str(payload.get("label", "")),
-                    ))
+                    self._json(200, psi2p.stage_upload(payload))
+                elif path == "/api/psi2p/node/sample":
+                    self._json(200, psi2p.node_sample(payload))
                 elif path == "/api/psi2p/node/start":
                     self._json(200, psi2p.start_node_run(payload))
                 elif path == "/api/psi2p/node/cancel":
@@ -520,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, psi2p.relay_stop(str(payload.get("relay_id", ""))))
                 elif path == "/api/psi2p/run":
                     self._json(200, psi2p.run_distributed(payload))
+                elif path == "/api/psi2p/sample":
+                    self._json(200, psi2p.stage_pair_samples())
                 elif path == "/api/psi2p/selftest":
                     self._json(200, psi2p.selftest(
                         rounds=int(payload.get("rounds") or 8),
@@ -686,10 +739,32 @@ class DemoServer(ThreadingHTTPServer):
         self.demo_port = demo_port
 
 
+def _tls_material(cert: str, key: str) -> tuple[str, str]:
+    """Explicit --tls-cert/--tls-key wins; otherwise reuse the node identity."""
+    if cert and key and os.path.isfile(cert) and os.path.isfile(key):
+        return cert, key
+    info = psi2p.tls_info()
+    if info.get("enabled") and info.get("cert") and info.get("key"):
+        return str(info["cert"]), str(info["key"])
+    return "", ""
+
+
+def _wrap_tls(server: ThreadingHTTPServer, cert: str, key: str) -> None:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    if hasattr(ssl, "TLSVersion"):
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--tls-port", type=int,
+                        default=int(os.environ.get("PSI_TLS_PORT", "0") or 0))
+    parser.add_argument("--tls-cert", default=os.environ.get("PSI_TLS_CERT", ""))
+    parser.add_argument("--tls-key", default=os.environ.get("PSI_TLS_KEY", ""))
     args = parser.parse_args()
     try:
         lock_path = acquire_port_lock()
@@ -697,6 +772,19 @@ def main() -> None:
         print(f"ERROR: {exc}", file=sys.stderr, flush=True)
         raise SystemExit(1) from None
     httpd = DemoServer((args.host, args.port), Handler, args.host, args.port)
+    tls_httpd = None
+    if args.tls_port and args.tls_port != args.port:
+        cert, key = _tls_material(args.tls_cert, args.tls_key)
+        if cert and key:
+            try:
+                tls_httpd = DemoServer((args.host, args.tls_port), Handler, args.host, args.tls_port)
+                _wrap_tls(tls_httpd, cert, key)
+                print(f"tls: https://{args.host}:{args.tls_port} cert={cert}", flush=True)
+            except OSError as exc:
+                tls_httpd = None
+                print(f"tls: cannot listen on {args.tls_port}: {exc}", file=sys.stderr, flush=True)
+        else:
+            print("tls: PSI_TLS_PORT set but no certificate is available", file=sys.stderr, flush=True)
     info = server_info(args.host, args.port)
     print(f"PSI demo v{APP_VERSION} bind {args.host}:{args.port}", flush=True)
     if lock_path:
@@ -707,6 +795,8 @@ def main() -> None:
     if remote.configured():
         print(f"remote: {remote.remote_url()}", flush=True)
     print(f"front-end: {info['asset_stamp'] or 'unknown'}", flush=True)
+    if tls_httpd is not None:
+        threading.Thread(target=tls_httpd.serve_forever, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
