@@ -48,8 +48,12 @@ sources/          myPSI-Qin-3 与 libOTe 源码/依赖副本
 | `demo/thirdparty/blazingfast-psi/loopback_bind.c` | TLS 模式把 PSI 二进制监听强制改到回环，避免绕过 TLS |
 | `demo/thirdparty/blazingfast-psi/run_psi.py` | 单方运行器：只读本方输入，支持 TLS server/client |
 | `demo/web/real.html` | 三方真实文件模式 `/real3` |
-| `demo/web/node.html` | 参与方节点上传页 `/node`，只上传自己的集合并返回 `staged_id` |
-| `demo/server/node_agent.py` | 单角色节点代理：暂存本角色哈希、启动本角色 C++ 进程、回报状态 |
+| `demo/web/agent.html` / `demo/web/agent.js` | 健康 Agent 控制台 `/agent`：只收三方 `staged_id`、门限、DS/DE/HC、审计、撤销；不提供文件输入 |
+| `demo/server/agent_demo.py` | Agent 编排、LLM 调用与回退、内存审计；只消费交集计数/`⊥`，不接收集合 |
+| `demo/web/node.html` / `demo/web/node.js` | 参与方节点上传页 `/node`：拖拽/选择/粘贴/样例一键上传，CSV/TSV 列选择；浏览器哈希 + 节点公钥密文信封，返回 `staged_id` |
+| `demo/scripts/participant_upload.py` | 参与方离线 CLI：本地读取 TXT/CSV/TSV、本地 SHA-256、用节点公钥生成 `envelope.json`；也支持联网直传 |
+| `demo/scripts/participant-upload.cmd` / `.sh` | 离线 CLI 的 Windows / Linux 启动包装 |
+| `demo/server/node_agent.py` | 单角色节点代理：解封本角色密文、暂存 32-hex 哈希、启动 C++ 进程、运行后清理 |
 | `demo/server/distributed.py` | 分布式控制面：只下发任务和读取状态，直传/各方自传模式不接收集合 |
 | `demo/server/component.py` | 平台组件清单、版本查询、演示注册表、按组件区分验收证据、接入包导出 |
 | `demo/web/component.html` / `demo/web/component.js` | `/component` 组件版本、变更记录、输入输出、超限策略、验收证据、生命周期与接入包 |
@@ -85,6 +89,8 @@ python server/app.py --host 127.0.0.1 --port 8787
 1. `PSI_REMOTE` 环境变量；
 2. `demo/remote-backend.txt` 第一行非注释内容；
 3. 都没有时只使用演示模式。
+
+Agent 页（`/agent`）的 LLM：Windows 运行配置默认设置 `PSI_AGENT_LLM_USE_CODEX_CONFIG=1`，读取本机 `~/.codex/config.toml` 里 `[model_providers.apiyi]` 的 Key（只在服务进程内使用，不写日志、不回传页面）。也可以显式设置 `PSI_AGENT_LLM_API_KEY` / `PSI_AGENT_LLM_BASE_URL` / `PSI_AGENT_LLM_MODEL`。访问 `/api/agent/config` 可确认是否已配置（只返回布尔值和模型名，不返回密钥）；未配置时 DS/DE/HC 使用本地规则模板，页面会显示回退原因。
 
 ## 4. Windows/macOS：远程真实后端桥接
 
@@ -150,8 +156,9 @@ Env:          MYPSI_BIN=<真实二进制路径>; MYPSI_PATCHED=1; MYPSI_TIMEOUT=
 
 ```text
 http://<地址>:8787/       首页、场景、参数、运行、结果、性能
+http://<地址>:8787/agent  健康 Agent 控制台：三方 staged_id + 真实 Qin-3 + 审计（合成数据）
 http://<地址>:8787/real3  三方真实文件模式（两方用 /real）（需要真实后端）
-http://<地址>:8787/node   参与方节点上传页（每个节点各自打开，只上传本角色集合）
+http://<地址>:8787/participant  参与方专属上传页（每个节点各自打开，只上传本角色集合；/node 仍兼容）
 http://<地址>:8787/orchestrate  两方双节点拖拽编排（Alice / Bob 各持数据）
 http://<地址>:8787/component  平台组件清单与版本（?name=blazingfast-psi-2p 看两方组件）
 ```
@@ -163,7 +170,7 @@ http://<地址>:8787/component  平台组件清单与版本（?name=blazingfast-
 1. 三台 Linux（或两台，其中一台承担 P0/P1）分别按 `demo/DISTRIBUTED.md` 启动节点代理；
 2. 在控制面复制 `demo/distributed-nodes.example.json` 为 `demo/distributed-nodes.json`，填三个节点的 URL、`advertise_host` 和 `roles`；
 3. IDEA 里可选用现成运行配置 `PSI Demo Server (Linux - Distributed Node)`（端口 8788、`MYPSI_PORT_BASE=1320`、`PSI_NODE_NAME=p0`）；
-4. 控制面打开 `/real3`，默认就是“真实分布式 · 各方自传”；每位参与方在自己电脑打开 `http://<自己的节点>:8788/node` 上传，控制台只填 `staged_id`；
+4. 控制面打开 `/real3`，默认就是“真实分布式 · 各方自传”；每位参与方在自己电脑打开 `http://<自己的节点>:8788/participant?role=0|1|2&scenario=med` 上传，提交后控制台每 2 秒自动发现并填入 `staged_id`，也可手工粘贴兜底；
 5. 运行结束后，交集只留在 P0 节点；在 P0 的 `/node` 页输入控制台返回的 `run_id` 查看本地明细，控制台不接收这些元素；
 6. 验证命令：
 
@@ -173,6 +180,58 @@ python demo\scripts\psi2p_tls_check.py --control http://127.0.0.1:8787
 python work\test_distributed_control.py
 node work\test_distributed_ui.js
 ```
+
+健康 Agent 走同一条真实分布式链路，只是控制台换成 `/agent`：
+
+1. 控制面打开 `http://<控制台>:8787/agent`，页面只会生成 P0/P1/P2 三张参与方卡；
+2. P0/P1 在 LYS 打开 `http://59.70.82.96:8788/participant?role=0&scenario=med`、`...role=1...`，P2 在 new1 打开 `http://59.70.82.129:8788/participant?role=2&scenario=med`；
+3. 把控制台参与方卡片上的 `/participant?role=...&scenario=med` 专属链接发给三方。参与方打开链接、选文件、点一次“生成密文并提交到本节点”即可；浏览器先做 SHA-256，再用本节点公钥封装，不需要 Python 或工具包；
+4. `/agent` 和 `/real3` 会自动发现三个 `staged_id` 并核对；核对只读取角色、场景、条数、摘要和有效期；
+5. `k=2` 应通过并显示共同风险标签 3 条，`k=4` 应输出 `⊥`；控制台不接收文件、明文、哈希集合、信封或交集元素；
+6. 回归：`python work\test_agent_api.py`、`python work\test_participant_upload.py` 和 `node work\test_agent_ui.js`（都会自起临时服务，不依赖 Linux 二进制）。
+
+提问区还可以切到“没有隐私层”做对照：只使用内置合成记录，不启动 PSI、不接收上传，页面会并排展示“有隐私层 0 个原始字段 vs 无隐私层 14 个原始字段”。对应接口是 `POST /api/agent/contrast`，回归脚本 `node work\test_agent_contrast_ui.js`。
+
+### 6.1.1 一键链接与离线密文包
+
+最简单的方式是发送参与方专属链接，例如：
+
+```text
+http://59.70.82.96:8788/participant?role=0&scenario=med
+http://59.70.82.96:8788/participant?role=1&scenario=med
+http://59.70.82.129:8788/participant?role=2&scenario=med
+```
+
+参与方只需要打开链接、选择 TXT/CSV/TSV、点击“生成密文并提交到本节点”。页面会显示 `staged_id`，通常控制台会自动发现，不需要参与方再理解节点参数。若参与方不能访问节点，再使用下面的离线密文包流程。
+
+这是隐私最强的一种现场演示方式：参与方只拿到节点公钥，在自己电脑生成密文包，Demo 只负责导入和计算。
+
+1. 节点管理员在 `/node` 页面底部点“下载节点公钥”，或执行：
+
+   ```powershell
+   curl.exe -o node-pubkey.pem http://59.70.82.96:8788/api/node/pubkey.pem
+   ```
+
+2. 把 `node-pubkey.pem` 和 `participant-upload.cmd`（或 `participant_upload.py`）发给参与方。参与方不需要打开 Demo，也不需要把原始文件发到群里。
+3. 参与方在自己的电脑执行（以 P0 的 Windows 为例）：
+
+   ```powershell
+   participant-upload.cmd --role 0 --file med_A.txt --scenario med `
+     --pubkey-file node-pubkey.pem --offline-output envelope-P0.json
+   ```
+
+   CSV/TSV 可以指定列：`--column 1 --header`。`--fingerprint <sha256>` 可先核对公钥指纹；`--ttl 1800` 控制暂存有效期。
+4. 参与方只把 `envelope-P0.json` 通过微信/U 盘/邮件交给控制台。该文件只含 RSA 密文信封、角色、条数、摘要和公钥指纹，不含明文。
+5. 控制台在对应节点打开 `/node?role=0&scenario=med`，在顶部切换到“方式二 · 导入参与方 envelope.json”，选择文件并点“导入密文包”。节点解封后只暂存本角色 32-hex 哈希，并返回 `staged_id`。
+6. 三个角色都导入后，`/agent` 会自动发现新的 `staged_id` 并核对；页面没有自动填入时，手动把 `staged_id` 填到对应角色再点“核对”。
+
+参与方有网络时也可以省掉转发文件，直接执行：
+
+```powershell
+participant-upload.cmd --node http://59.70.82.96:8788 --role 0 --file med_A.txt --scenario med
+```
+
+隐私边界：控制台只看到 `staged_id`、角色、条数、摘要、有效期；节点只在本地解封并暂存哈希；控制台和 Demo 服务都不接收参与方原始文件或明文集合。
 
 ## 6.2 两方双节点（BlazingFastPSI）
 
@@ -221,3 +280,11 @@ python3 -c "import json,urllib.request;d=json.load(urllib.request.urlopen('http:
 - Linux 真实模式报 `MYPSI_BIN` 不存在：检查二进制路径、执行权限和动态库路径。
 - `/real3` 报远程后端不可达：先访问 `http://<Linux-IP>:8787/api/health`，再检查防火墙和安全组。
 - 只想做动画/口头演示：不要配置 `MYPSI_BIN` 和 `PSI_REMOTE`，直接使用演示模式。
+
+## 医疗 Agent：让分析基于真实上传字段
+
+- 想做睡眠 / 化验 / 风险趋势分析，参与方必须上传**带字段的 CSV**（元素列选 `tag`，勾选“医疗 Agent 分析字段”和“只分析 cohort=shared 的行”）。只传 TXT 或仅哈希时，节点没有字段可聚合，Agent 只能输出门限结论。
+- 最快验证：打开 `/agent`，点“一键载入内置医疗样例（500 行，合成数据）”。控制台会以参与方身份、走同一条 RSA+AES 加密上传链路，把 `med_A/B/C.csv` 发到三个节点，然后设 `k=300` 运行，即可看到趋势、证据与建议；`k=401` 应输出 `⊥`。
+- 如果三方 staged 全是“仅哈希”，页面会显示红色闸门并禁用运行按钮；必须显式勾选“只做门限 PSI 演示”或重新上传带字段 CSV。
+- 命令行上传医疗 CSV 时，`--scenario med` 会默认自动启用 `med-auto` 分析模板；只有显式写 `--analysis-template none` 才退回仅哈希。
+- 控制台不接收原始行、患者 ID、哈希或信封；画像只来自各节点本地聚合，小样本类别计数会被抑制。

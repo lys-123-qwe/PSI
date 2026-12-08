@@ -85,6 +85,11 @@ function sampleElement(sequence, salt) {
   if (scenario === "ride") {
     return `geo_${30 + (seed % 20)}.${100 + (seed % 900)}_${120 + (seed % 20)}.${100 + ((seed >> 7) % 900)}`;
   }
+  if (scenario === "med") {
+    if (seed % 3 === 0) return `dx_E11_${hex}`;
+    if (seed % 3 === 1) return `med_A10AB04_${hex}`;
+    return `allergy_PENICILLIN_${hex}`;
+  }
   if (scenario === "gene") {
     return `locus_rs${100000 + (seed % 900000)}`;
   }
@@ -914,13 +919,14 @@ function renderResult(result) {
   const thresholdLabel = scenario.threshold_label || "门限 k";
   const scenarioName = scenario.name || result.scenario_name || result.scenario || "本次场景";
   const roleText = scenarioRoleText(scenario);
+  const countOnly = scenario.result_granularity === "count_only";
   const card = $("decisionCard");
   card.classList.toggle("accept", accept);
   card.classList.toggle("reject", !accept);
   $("decisionBadge").textContent = accept ? "达到门限" : "未达到门限";
   $("resultBig").textContent = accept ? fmt(result.intersection_size) : "⊥";
   $("resultSub").textContent = accept
-    ? `≥ ${thresholdLabel} ${fmt(result.threshold)}，输出交集`
+    ? `≥ ${thresholdLabel} ${fmt(result.threshold)}，输出${countOnly ? "交集条数" : "交集"}`
     : `< ${thresholdLabel} ${fmt(result.threshold)}，不输出交集`;
   $("resultExplain").textContent = custom
     ? (accept
@@ -955,7 +961,9 @@ function renderResult(result) {
     : (result.mode === "live" ? "真实后端日志解析" : "演示模拟（论文锚定）");
   if (custom) {
     const preview = (result.intersection_preview || []).map(String).join("、");
-    const previewNote = preview ? `交集样例：${preview}` : "没有共同元素";
+    const previewNote = countOnly
+      ? "本场景只输出交集条数与门限结论，不展示元素明细"
+      : (preview ? `交集样例：${preview}` : "没有共同元素");
     $("demoNote").textContent = `手动输入模式：A 方 ${fmt(result.size_a)} 条，B 方 ${fmt(result.size_b)} 条，实际交集 ${fmt(result.actual_intersection)} 条。${previewNote}。${accept ? "" : "门限未达到，真实 TPSI 不会输出交集；这里显示的是本地演示后台值。"} ${result.note || ""}`;
   } else {
     $("demoNote").textContent = result.mode === "live"

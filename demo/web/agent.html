@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PSI Lab · 个人健康 Agent 控制台</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .agent-console-grid { display: grid; grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.32fr); gap: 16px; align-items: start; }
+    .agent-console-grid > * { min-width: 0; }
+    .agent-setup-stack { display: grid; gap: 14px; }
+    .agent-select { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(4, 13, 23, 0.7); color: var(--text); font-size: 12px; }
+    .agent-callout { padding: 12px 13px; border: 1px solid rgba(56, 225, 208, 0.24); border-radius: 12px; background: rgba(56, 225, 208, 0.055); color: var(--muted); font-size: 11px; line-height: 1.75; }
+    .agent-callout b { color: var(--cyan); }
+    .sample-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; }
+    .profile-gate { margin: 12px 0; padding: 14px 16px; border: 1px solid rgba(255, 92, 92, 0.55); border-radius: 14px; background: rgba(255, 60, 60, 0.09); }
+    .profile-gate-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; color: #ffd0d0; }
+    .profile-gate p { margin: 6px 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+    .profile-gate-links a { color: #7fd1ff; margin-right: 10px; }
+    .profile-gate-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .profile-gate-confirm { display: flex; align-items: center; gap: 8px; margin-top: 9px; font-size: 12.5px; color: #ffd0d0; cursor: pointer; }
+    .participant-grid { display: grid; gap: 10px; }
+    .participant-card { padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: rgba(8, 21, 35, 0.56); }
+    .participant-card.ok { border-color: rgba(62, 224, 143, 0.34); }
+    .participant-card.bad { border-color: rgba(255, 107, 122, 0.36); }
+    .participant-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .participant-head b { display: block; font-size: 13px; }
+    .participant-head small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.55; }
+    .participant-link { color: var(--cyan); font-size: 11px; text-decoration: none; white-space: nowrap; }
+    .participant-link:hover { text-decoration: underline; }
+    .participant-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 10px; }
+    .participant-input input { min-width: 0; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(2, 9, 16, 0.7); color: var(--text); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .participant-input button { padding: 8px 11px; }
+    .participant-meta { margin-top: 7px; min-height: 18px; color: var(--muted); font-size: 10px; line-height: 1.55; word-break: break-word; }
+    .participant-meta.ok { color: var(--green); }
+    .participant-meta.bad { color: var(--red); }
+    .run-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+    .run-actions .primary { flex: 1 1 260px; }
+    .run-timer { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .result-stack { display: grid; gap: 16px; margin-top: 16px; }
+    .result-grid { display: grid; grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr); gap: 16px; align-items: start; }
+    .result-grid > * { min-width: 0; }
+    .topology-list { display: grid; gap: 7px; margin-top: 10px; }
+    .topology-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 8px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 9px; background: rgba(2, 9, 16, 0.42); font-size: 10px; }
+    .topology-row span { color: var(--muted); }
+    .topology-row b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .topology-row em { color: var(--cyan); font-style: normal; white-space: nowrap; }
+    .proof-box { margin-top: 12px; padding: 11px 12px; border: 1px dashed rgba(56, 225, 208, 0.32); border-radius: 11px; background: rgba(56, 225, 208, 0.045); color: var(--muted); font-size: 10px; line-height: 1.7; }
+    .proof-box b { color: var(--cyan); }
+    .privacy-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .privacy-switch label { display: flex; align-items: center; gap: 7px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(2, 9, 16, 0.42); color: var(--muted); font-size: 11px; line-height: 1.4; cursor: pointer; }
+    .privacy-switch input { accent-color: var(--cyan); flex: 0 0 auto; }
+    .privacy-switch label:has(input:checked) { border-color: rgba(56, 225, 208, 0.55); color: var(--text); background: rgba(56, 225, 208, 0.06); }
+    .privacy-off-note { border-color: rgba(255, 176, 66, 0.45); background: rgba(255, 176, 66, 0.07); }
+    .contrast-box { margin-top: 12px; padding: 12px; border: 1px solid rgba(255, 107, 122, 0.34); border-radius: 11px; background: rgba(255, 107, 122, 0.05); color: var(--muted); font-size: 10px; line-height: 1.7; }
+    .contrast-box b { color: var(--red); }
+    .contrast-row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+    .contrast-row:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+    .contrast-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .contrast-field { padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: rgba(2, 9, 16, 0.42); color: var(--text); }
+    .profile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+    .profile-card { padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: rgba(8, 21, 35, 0.56); min-width: 0; }
+    .profile-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .profile-card header b { display: block; font-size: 12px; }
+    .profile-card header small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+    .profile-metrics { display: grid; gap: 6px; margin-top: 10px; }
+    .profile-metric { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 5px; border-bottom: 1px dashed rgba(120, 160, 190, 0.14); font-size: 10px; }
+    .profile-metric:last-child { border-bottom: 0; }
+    .profile-metric span { color: var(--muted); }
+    .profile-metric b { color: var(--text); font-weight: 600; text-align: right; }
+    .profile-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+    .profile-tag { padding: 3px 6px; border: 1px solid rgba(56, 225, 208, 0.24); border-radius: 6px; color: var(--cyan); font-size: 9px; }
+    .profile-tag.muted { border-color: var(--line); color: var(--muted); }
+    .profile-unavailable { margin-top: 10px; padding: 10px; border: 1px dashed rgba(255, 176, 66, 0.34); border-radius: 9px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+    @media (max-width: 640px) { .privacy-switch { grid-template-columns: 1fr; } }
+    @media (max-width: 1080px) { .agent-console-grid, .result-grid, .profile-grid { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 640px) {
+      .participant-input { grid-template-columns: minmax(0, 1fr); }
+      .participant-input button { width: 100%; }
+      .topology-row { grid-template-columns: 46px minmax(0, 1fr); }
+      .topology-row em { grid-column: 2; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">Ψ</div>
+        <div>
+          <div class="brand-title">PSI<span>Lab</span> · Agent</div>
+          <div class="brand-sub">参与方各自上传 · 控制台只拿门限结果</div>
+        </div>
+      </div>
+      <nav class="steps">
+        <button class="active" type="button"><i>1</i>提问与门限</button>
+        <button type="button" disabled><i>2</i>参与方上传</button>
+        <button type="button" disabled><i>3</i>三方 PSI</button>
+        <button type="button" disabled><i>4</i>审计</button>
+      </nav>
+      <a class="ghost ghost-small" href="/">← 返回 PSI Demo</a>
+      <a class="ghost ghost-small" href="/real3?scenario=med">三方门限 →</a>
+      <div class="mode-pill" id="agentModePill">医疗 Agent</div>
+    </header>
+
+    <main>
+      <section class="agent-hero">
+        <div class="kicker">PERSONAL HEALTH AGENT / PARTICIPANT-ONLY UPLOAD</div>
+        <h1>三方各传各的，<span>控制台只做计算</span>。</h1>
+        <p class="hero-sub">
+          A、B、C 分别在自己的参与方节点上传数据，浏览器先做 SHA-256，再用该节点公钥加密。控制台只接收三个
+          <code>staged_id</code>，启动真实 Qin-3 三方概率门限 PSI，最后只拿到交集条数或 <code>⊥</code>。
+        </p>
+        <div class="agent-hero-badges">
+          <span class="agent-badge green">控制台零集合</span>
+          <span class="agent-badge">参与方密文上传</span>
+          <span class="agent-badge">真实 Qin-3</span>
+          <span class="agent-badge">count-only</span>
+          <span class="agent-badge">合成数据</span>
+        </div>
+        <p class="agent-hero-note">控制台不接收文件、明文、哈希集合或加密信封；每个参与方节点只保存本角色的 32-hex 哈希，协议结束后清理。</p>
+      </section>
+
+      <section class="agent-console-grid">
+        <aside class="agent-panel agent-setup-stack">
+          <div>
+            <div class="panel-label">STEP 01 · 提问与门限</div>
+            <label class="agent-field" style="margin-top:12px">
+              <span>用户问题</span>
+              <textarea id="questionInput" rows="4" maxlength="300">最近总是疲劳，帮我看看睡眠和运动有没有关系？</textarea>
+            </label>
+            <div class="privacy-switch" role="radiogroup" aria-label="隐私层对比">
+              <label><input type="radio" name="privacyMode" value="on" checked /> <span><b>有隐私层</b> · 只拿交集数 / ⊥</span></label>
+              <label><input type="radio" name="privacyMode" value="off" /> <span><b>没有隐私层</b> · 合成对比</span></label>
+            </div>
+            <div class="agent-callout privacy-off-note hidden" id="privacyOffNote">
+              <b>无隐私层对照</b><br />
+              不启动 PSI，也不接收任何真实上传；只用内置合成记录演示“控制台/Agent 直接读到睡眠、心率、门诊、用药、过敏”会暴露什么。
+            </div>
+            <div class="agent-threshold-row">
+              <label for="thresholdInput">门限 k</label>
+              <input id="thresholdInput" type="number" min="1" max="4096" step="1" value="50" inputmode="numeric" />
+              <small id="thresholdHint">先让三方上传并核对 staged_id；门限范围由三方最小条数决定。</small>
+            </div>
+            <label class="agent-field" style="margin-top:12px">
+              <span>协议容量</span>
+              <select id="capacitySelect" class="agent-select">
+                <option value="auto">自动（按实际集合规模）</option>
+                <option value="8">2^8 = 256</option>
+                <option value="10">2^10 = 1,024</option>
+                <option value="12">2^12 = 4,096</option>
+                <option value="14">2^14 = 16,384</option>
+                <option value="16">2^16 = 65,536</option>
+                <option value="17">2^17 = 131,072</option><option value="18">2^18 = 262,144</option><option value="19">2^19 = 524,288</option><option value="20">2^20 = 1,048,576</option>
+              </select>
+            </label>
+          </div>
+          <div class="agent-callout">
+            <b>演示建议</b><br>
+            三方上传仓库自带的 <code>med_A/B/C</code> 合成样例后，三方共同标签为 3 条：<code>k=2</code> 应通过，<code>k=4</code> 应输出 <code>⊥</code>。<br><br>
+            控制台不会因为您在这里选择门限就获得集合；门限校验由真实三方协议完成。
+          </div>
+        </aside>
+
+        <section class="agent-panel">
+          <div class="panel-label">STEP 02 · 三方参与方上传</div>
+          <p class="hint" style="margin:8px 0 12px">点击“打开参与方页”后，由 A/B/C 各自选择文件并密文上传；上传成功后把本角色的 <code>staged_id</code> 填回下面。</p>
+          <p class="hint" id="liveStageHint" style="margin:0 0 10px">自动发现已开启：参与方从网页或命令行上传后，这里会自动填入 staged_id。</p>
+          <div class="participant-grid" id="participantGrid">
+            <div class="agent-empty">正在读取 P0/P1/P2 节点状态…</div>
+          </div>
+          <div class="sample-row">
+            <button class="ghost ghost-small" id="sampleBtn" type="button">一键载入内置医疗样例（500 行，合成数据）</button>
+            <span class="hint" id="sampleStatus">控制台以参与方身份读取仓库内置合成 CSV，走同一条 RSA+AES 加密上传；不接收你的明文。</span>
+          </div>
+          <div class="profile-gate hidden" id="profileGate" role="alert">
+            <div class="profile-gate-head"><b>当前三方只有哈希，运行后不会做健康分析</b><span class="agent-badge red">仅门限模式</span></div>
+            <p>节点没有收到睡眠、化验或风险字段。请让参与方改用 <code>med_A_wearable.csv / med_B_emr.csv / med_C_rules.csv</code> 重新上传：元素列选 <code>tag</code>，勾选“医疗 Agent 分析字段”和“只分析 cohort=shared”。</p>
+            <p class="profile-gate-links" id="profileGateLinks"></p>
+            <div class="profile-gate-actions">
+              <button class="primary" id="gateSampleRunBtn" type="button">用内置样例直接分析（k=300）</button>
+              <span class="hint">合成数据 · 控制台以参与方身份加密上传后立即运行，不接收明文</span>
+            </div>
+            <label class="profile-gate-confirm"><input type="checkbox" id="gateConfirm" /> 我确认本次只做门限 PSI 演示，不要求健康分析</label>
+          </div>
+          <div class="run-actions">
+            <button class="primary big" id="runAgentBtn" type="button" disabled>运行真实三方 Agent →</button>
+            <span class="run-timer" id="runTimer"></span>
+          </div>
+          <div class="node-status" id="runStatus" role="status">等待三方 staged_id 核对。</div>
+        </section>
+      </section>
+
+      <section class="result-stack">
+        <div class="result-grid">
+          <section class="agent-panel">
+            <div class="panel-label">STEP 03 · 门限结果</div>
+            <div class="agent-psi">
+              <div class="agent-psi-top"><span class="agent-badge" id="psiBadge">未运行</span><span class="hint" id="psiMode">—</span></div>
+              <div class="agent-psi-big" id="psiCount">—</div>
+              <div class="agent-psi-sub" id="psiDetail">共同风险标签数 / 门限结论</div>
+              <div class="agent-psi-row"><span>门限 k</span><b id="psiThreshold">—</b></div>
+              <div class="agent-psi-row"><span>结论</span><b id="psiDecision">—</b></div>
+              <div class="agent-psi-row"><span>协议</span><b id="psiSource">—</b></div>
+            </div>
+            <div class="proof-box" id="uploadSummary">控制台尚未运行：不会接收任何一方数据。</div>
+            <div class="topology-list" id="topologyList"></div>
+            <div class="contrast-box hidden" id="contrastBox"></div>
+          </section>
+
+          <section class="agent-panel">
+            <div class="panel-label">STEP 04 · Agent 协作与审计</div>
+            <div class="agent-result">
+              <div class="agent-result-head"><b>本次结论</b><span class="agent-badge" id="resultBadge">未运行</span></div>
+              <p id="resultSummary">运行后显示协调器整合后的结论；持续或严重症状请就医。</p>
+              <div id="resultActions"></div>
+            </div>
+            <div class="agent-flow" style="margin-top:12px">
+              <article class="agent-card">
+                <div class="agent-card-head"><strong>DS Agent</strong><em>数据分析</em><span class="agent-state" id="dsState">等待</span></div>
+                <p class="agent-summary" id="dsSummary">只会拿到聚合结果，不接收原始记录。</p>
+                <div class="agent-meta" id="dsMeta"></div>
+              </article>
+              <article class="agent-card">
+                <div class="agent-card-head"><strong>DE Agent</strong><em>医学证据</em><span class="agent-state" id="deState">等待</span></div>
+                <p class="agent-summary" id="deSummary">只从预置证据清单检索。</p>
+                <div class="agent-meta" id="deMeta"></div>
+              </article>
+              <article class="agent-card">
+                <div class="agent-card-head"><strong>HC Agent</strong><em>健康教练</em><span class="agent-state" id="hcState">等待</span></div>
+                <p class="agent-summary" id="hcSummary">把证据转成可执行建议。</p>
+                <div class="agent-meta" id="hcMeta"></div>
+              </article>
+            </div>
+            <div class="agent-badge-row">
+              <span class="agent-badge green" id="privacyBadge">隐私层开启</span>
+              <span class="agent-badge" id="llmBadge">LLM 未运行</span>
+              <span class="hint" id="timingBadge" style="margin:0"></span>
+            </div>
+            <div class="agent-audit-wrap" style="margin-top:12px">
+              <div class="agent-audit-list" id="auditBody"><div class="agent-empty">运行后显示审计记录。</div></div>
+            </div>
+            <div class="agent-actions-row" style="margin-top:10px">
+              <button class="ghost ghost-small" id="exportAuditBtn" type="button" disabled>导出审计 JSON</button>
+              <button class="ghost ghost-small" id="revokeBtn" type="button" disabled>撤销授权</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="agent-panel" id="profilePanel">
+          <div class="panel-label">STEP 03.5 · 三方本地聚合画像</div>
+          <p class="hint" style="margin:8px 0 0">PSI 通过后，P0/P1/P2 各自在自己的节点内对白名单字段做聚合；控制台只收到均值、比例、分位和相关系数，不接收原始行、患者 ID、哈希或信封。</p>
+          <div class="profile-grid" id="profileGrid">
+            <div class="agent-empty">运行真实三方 Agent 后显示聚合画像。</div>
+          </div>
+          <div class="proof-box" id="profileBoundary">聚合画像尚未释放；门限未通过时只返回 ⊥。</div>
+        </section>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/static/agent.js"></script>
+</body>
+</html>

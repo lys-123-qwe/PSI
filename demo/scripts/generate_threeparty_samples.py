@@ -58,6 +58,16 @@ GROUPS = [
         "capacity_n_log": 13,
         "purpose": "压测组，约 3-4 分钟，不建议现场演示",
     },
+    {
+        "id": "06_med_risk",
+        "scenario": "med",
+        "sizes": (1200, 1000, 800),
+        "common": 300,
+        "k_pass": 200,
+        "k_fail": 400,
+        "capacity_n_log": 11,
+        "purpose": "医疗 AI 问诊风险标签核对，约 15 秒",
+    },
 ]
 
 
@@ -95,7 +105,28 @@ def gene_sets(common: int, sa: int, sb: int, sc: int) -> dict[str, list[str]]:
     }
 
 
-GENERATORS = {"ad": ad_sets, "ride": ride_sets, "gene": gene_sets}
+def med_sets(common: int, sa: int, sb: int, sc: int) -> dict[str, list[str]]:
+    def make(start: int, count: int, dx: str, med: str, allergy: str) -> list[str]:
+        out = []
+        for index in range(count):
+            number = start + index
+            if index % 3 == 0:
+                out.append(f"dx_{dx}_{number:04d}")
+            elif index % 3 == 1:
+                out.append(f"med_{med}_{number:04d}")
+            else:
+                out.append(f"allergy_{allergy}_{number:04d}")
+        return out
+
+    shared = make(1, common, "E11", "A10AB04", "PENICILLIN")
+    return {
+        "A": shared + make(1001, sa - common, "I10", "C09AA05", "SULFONAMIDE"),
+        "B": shared + make(2001, sb - common, "J45", "N02BE01", "LATEX"),
+        "C": shared + make(3001, sc - common, "N18", "J01CA04", "PEANUT"),
+    }
+
+
+GENERATORS = {"ad": ad_sets, "ride": ride_sets, "gene": gene_sets, "med": med_sets}
 
 
 def main() -> int:

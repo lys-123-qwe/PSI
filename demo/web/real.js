@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString("zh-CN");
-const DEFAULT_MAX_ITEMS = 131072;
+const DEFAULT_MAX_ITEMS = 1048576;
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
 
 const state = {
@@ -23,8 +23,18 @@ const state = {
   staging: false,
   topology: [],
   resultManual: false,
-  manual: { ids: { 0: "", 1: "", 2: "" }, sizes: {}, info: {}, token: 0, error: "" },
-  limits: { max_items_per_party: DEFAULT_MAX_ITEMS, capacity_n_log: 17 },
+  liveTimer: null,
+  liveBusy: false,
+  manual: {
+    ids: { 0: "", 1: "", 2: "" },
+    sizes: {},
+    info: {},
+    token: 0,
+    error: "",
+    autoIds: { 0: null, 1: null, 2: null },
+    autoFailed: { 0: null, 1: null, 2: null },
+  },
+  limits: { max_items_per_party: DEFAULT_MAX_ITEMS, capacity_n_log: 20 },
 };
 
 function maxItems() {
@@ -56,7 +66,7 @@ function dataReady() {
 }
 
 function maxNLog() {
-  return Math.min(20, Number((state.limits && state.limits.capacity_n_log) || 17));
+  return Math.min(20, Number((state.limits && state.limits.capacity_n_log) || 20));
 }
 
 function escapeHtml(value) {
@@ -89,6 +99,11 @@ function fail(message, detail) {
 
 function scenarioById(id) {
   return state.scenarios.find((item) => item.id === id);
+}
+
+function cleanScenarioId(value) {
+  const cleaned = String(value == null ? "" : value).trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return ["med", "gene", "ad", "ride"].includes(cleaned) ? cleaned : "";
 }
 
 function scenarioRoleText(scenario) {
@@ -424,11 +439,12 @@ function renderManualLinks() {
   const el = $("nodeLinks");
   if (!el) return;
   const roles = (state.distributed && state.distributed.roles) || [];
+  const scenarioId = cleanScenarioId(state.scenario && state.scenario.id) || "med";
   el.innerHTML = roles.map((item) => {
     const base = String(item.url || "").replace(/\/$/, "");
     if (!base) return "";
-    return `<a class="node-link" href="${escapeHtml(base)}/node?role=${Number(item.role)}" target="_blank" rel="noreferrer">` +
-      `<b>P${Number(item.role)}</b> ${escapeHtml(item.node || "")} · 打开 /node</a>`;
+    return `<a class="node-link" href="${escapeHtml(base)}/participant?role=${Number(item.role)}&scenario=${encodeURIComponent(scenarioId)}" target="_blank" rel="noreferrer">` +
+      `<b>P${Number(item.role)}</b> ${escapeHtml(item.node || "")} · 打开参与方页</a>`;
   }).join("");
 }
 
@@ -494,6 +510,78 @@ async function refreshManual(silent = false) {
   }
   renderMeta();
   return dataReady();
+}
+
+async function pollLiveStaged() {
+  if (!isManual() || state.liveBusy || state.busy) return;
+  state.liveBusy = true;
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const response = await fetch("/api/agent/staged/live?max_age=300", {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const wanted = cleanScenarioId(state.scenario && state.scenario.id);
+    const latest = {};
+    for (const item of Array.isArray(data.staged) ? data.staged : []) {
+      const role = Number(item.role);
+      if (![0, 1, 2].includes(role)) continue;
+      const itemScenario = cleanScenarioId(item.scenario);
+      if (wanted && itemScenario && itemScenario !== wanted) continue;
+      if (!latest[role]) latest[role] = item;
+    }
+    let discovered = 0;
+    const autoFilled = [];
+    [0, 1, 2].forEach((role) => {
+      const item = latest[role];
+      const input = $(stagedInputId(role));
+      if (!item || !item.staged_id || !input) return;
+      const current = input.value.trim();
+      const autoId = state.manual.autoIds[role];
+      if (current && current !== autoId) return;
+      if (current === item.staged_id) return;
+      if (state.manual.autoFailed[role] === item.staged_id) return;
+      input.value = item.staged_id;
+      state.manual.autoIds[role] = item.staged_id;
+      state.manual.autoFailed[role] = null;
+      discovered += 1;
+      autoFilled.push(role);
+    });
+    if (!discovered) {
+      if ([0, 1, 2].every((role) => !state.manual.info[role])) {
+        setManualStatus("自动发现已开启：参与方提交后，这里会自动填入 staged_id。", "");
+      }
+      return;
+    }
+    await refreshManual(true);
+    [0, 1, 2].forEach((role) => {
+      if (!autoFilled.includes(role)) return;
+      if (state.manual.info[role]) return;
+      state.manual.autoFailed[role] = state.manual.autoIds[role];
+    });
+    const filled = [0, 1, 2].filter((role) => Boolean(state.manual.info[role])).length;
+    if (filled === 3) {
+      setManualStatus("已自动发现三方上传并核对通过，可以直接开始求交。", "ok");
+    } else {
+      setManualStatus(`已自动发现 ${discovered} 个新上传，已核对 ${filled}/3，等待其余参与方提交…`, "warn");
+    }
+  } catch (_) {
+    // 手工输入与刷新按钮始终可用；自动发现只是便捷通道。
+  } finally {
+    clearTimeout(abortTimer);
+    state.liveBusy = false;
+  }
+}
+
+function startLiveStagePolling() {
+  if (state.liveTimer) clearInterval(state.liveTimer);
+  pollLiveStaged();
+  state.liveTimer = setInterval(() => {
+    if (!document.hidden) pollLiveStaged();
+  }, 2000);
 }
 
 function renderTopology(nodes, transport, privacy, manual = false) {
@@ -810,6 +898,20 @@ function applyScenario(id, updateUrl = true) {
     });
     $("resultPanel").classList.add("hidden");
     $("setupPanel").classList.remove("hidden");
+    if (isManual()) {
+      state.manual.info = {};
+      state.manual.sizes = {};
+      state.manual.error = "";
+      [0, 1, 2].forEach((role) => {
+        const input = $(stagedInputId(role));
+        if (input && state.manual.autoIds[role] && input.value.trim() === state.manual.autoIds[role]) {
+          input.value = "";
+        }
+        state.manual.autoIds[role] = null;
+        state.manual.autoFailed[role] = null;
+        if (input) input.classList.remove("invalid");
+      });
+    }
   }
   if (updateUrl) {
     const url = new URL(window.location.href);
@@ -818,6 +920,7 @@ function applyScenario(id, updateUrl = true) {
   }
   renderPrivacyBoundary();
   renderMeta();
+  renderManualLinks();
 }
 
 function syncSampleButtons() {
@@ -898,8 +1001,18 @@ async function loadFile(role, file) {
 async function loadSamplesAndRun(threshold) {
   if (state.sampleBusy || state.busy) return;
   if (isManual()) {
-    toast("各方自传模式不提供一键样例：样例会把三份明文载入同一个浏览器，请切到“单人直传”联调，或让各方在 /node 上传自己的样例。");
-    return;
+    // 一键样例会把 A/B/C 三份明文载入同一个浏览器，本质上只能做联调。
+    // 这里自动切到可执行样例的模式，并在提示里说明隐私边界降低。
+    if (state.backend.exists) {
+      setRunMode("single");
+      toast("一键样例会把三份样例载入同一浏览器，已切到“单机真实（旧模式）”；正式隐私演示请用“各方自传”。");
+    } else if (state.distributed.ready) {
+      setRunMode("distributed-direct");
+      toast("一键样例会把三份样例载入同一浏览器，已切到“单人直传（联调）”；正式隐私演示请用“各方自传”。");
+    } else {
+      toast("真实后端未就绪：请检查 PSI_REMOTE 或 MYPSI_BIN");
+      return;
+    }
   }
   if (isDistributed() ? !state.distributed.ready : !state.backend.exists) {
     toast("真实后端未就绪：请检查 PSI_REMOTE 或 MYPSI_BIN");
@@ -981,7 +1094,7 @@ function fillCapacityOptions() {
   const select = $("capacityLog");
   if (!select) return;
   const options = ['<option value="auto">自动（按最大集合）</option>'];
-  const maxNLog = Math.min(20, Number(state.limits.capacity_n_log || 17));
+  const maxNLog = Math.min(20, Number(state.limits.capacity_n_log || 20));
   for (let nLog = 8; nLog <= maxNLog; nLog += 1) {
     const hint = CAPACITY_HINT[nLog] ? `　${CAPACITY_HINT[nLog]}` : "　很慢，不建议现场";
     options.push(`<option value="${nLog}">2^${nLog} = ${fmt(2 ** nLog)}${hint}</option>`);
@@ -1057,7 +1170,7 @@ function renderMeta() {
   }
   const status = updateThresholdFeedback();
   const canRun = isDistributed() ? Boolean(state.distributed.ready) : Boolean(state.backend.exists);
-  const maxNLog = Math.min(20, Number(state.limits.capacity_n_log || 17));
+  const maxNLog = Math.min(20, Number(state.limits.capacity_n_log || 20));
   $("runBtn").disabled = !status.valid || !canRun || cap.nLog > maxNLog || cap.invalid;
   updateRunButton();
 }
@@ -1198,7 +1311,7 @@ async function run() {
       const payload = {
         mode: "distributed",
         transport,
-        scenario: state.scenario ? state.scenario.id : "ad",
+        scenario: state.scenario ? state.scenario.id : "med",
         threshold,
         capacity_n_log: cap.nLog,
       };
@@ -1236,7 +1349,7 @@ async function run() {
       const payload = {
         mode: "file",
         data_mode: "files",
-        scenario: state.scenario ? state.scenario.id : "ad",
+        scenario: state.scenario ? state.scenario.id : "med",
         threshold,
         capacity_n_log: cap.nLog,
         set_a: state.files.a.hashes.join("\n"),
@@ -1276,6 +1389,7 @@ function metric(label, value) {
 function mappedIntersection(result) {
   // Distributed runs never bring intersection elements back to the console.
   if (result.mode === "distributed" || state.resultManual) return [];
+  if (state.scenario && state.scenario.result_granularity === "count_only") return [];
   const map = state.files.a ? state.files.a.map : new Map();
   const fallbackB = state.files.b ? state.files.b.map : new Map();
   const fallbackC = state.files.c ? state.files.c.map : new Map();
@@ -1286,6 +1400,7 @@ function renderResult(result) {
   const accept = result.decision === "accept";
   const scenario = scenarioById(result.scenario) || state.scenario || {};
   const thresholdLabel = scenario.threshold_label || "交集门限 k";
+  const countOnly = scenario.result_granularity === "count_only";
   const distributed = result.mode === "distributed";
   const manualResult = Boolean(state.resultManual);
   const transportLabel = distributed
@@ -1297,7 +1412,7 @@ function renderResult(result) {
   $("decisionBadge").textContent = accept ? "达到门限" : "未达到门限";
   $("resultBig").textContent = accept ? fmt(result.intersection_size) : "⊥";
   $("resultSub").textContent = accept
-    ? `交集 ${fmt(result.intersection_size)} 条 ≥ ${thresholdLabel} ${fmt(result.threshold)}`
+    ? `${countOnly ? "共同元素" : "交集"} ${fmt(result.intersection_size)} 条 ≥ ${thresholdLabel} ${fmt(result.threshold)}`
     : (result.reference_intersection == null
       ? `没有达到 ${thresholdLabel} ${fmt(result.threshold)}，协议输出 ⊥（未返回任何交集元素）`
       : `参考交集 ${fmt(result.reference_intersection)} 条 < ${thresholdLabel} ${fmt(result.threshold)}，协议输出 ⊥`);
@@ -1321,11 +1436,14 @@ function renderResult(result) {
   const items = mappedIntersection(result);
   const preview = items.slice(0, 8).map((item, index) => `${String(index + 1).padStart(2, "0")}. ${item}`).join("\n");
   $("resultPreview").textContent = accept
-    ? (distributed
+    ? (countOnly
+      ? `本次场景只输出共同元素条数与门限结论，不展示、也不返回元素明细。\n` +
+        `共同元素条数：${fmt(result.intersection_size)}；门限：${thresholdLabel} = ${fmt(result.threshold)}。`
+      : (distributed
       ? `交集 ${fmt(result.intersection_size)} 条由 P0 节点本地持有；控制台只收到条数和摘要，未接收交集元素。\n` +
         `交集摘要：${result.intersection_digest || "—"}\n` +
         `查看明细：在 P0 节点打开 /node，输入 run_id ${result.run_id}`
-      : (preview + (items.length > 8 ? `\n… 另有 ${fmt(items.length - 8)} 条` : "")))
+      : (preview + (items.length > 8 ? `\n… 另有 ${fmt(items.length - 8)} 条` : ""))))
     : (distributed
       ? "未达到门限：三方节点均未输出交集元素；本次为分布式运行，控制台不保留可展示的交集明细。"
       : "未达到门限：协议没有输出交集元素（上方“交集条数”仅用于讲解）。");
@@ -1366,6 +1484,7 @@ function conclusionText(result) {
   const accept = result.decision === "accept";
   const scenario = scenarioById(result.scenario) || state.scenario || {};
   const thresholdLabel = scenario.threshold_label || "交集门限 k";
+  const countOnly = scenario.result_granularity === "count_only";
   const distributed = result.mode === "distributed";
   const manualResult = Boolean(state.resultManual);
   const transportLabel = distributed
@@ -1379,7 +1498,7 @@ function conclusionText(result) {
     `规模：A ${fmt(result.size_a)} / B ${fmt(result.size_b)} / C ${fmt(result.size_c)} 条；协议容量 2^${result.n_log} = ${fmt(result.n)}`,
     `门限：${thresholdLabel} = ${fmt(result.threshold)}`,
     accept
-      ? `结果：达到门限，交集 ${fmt(result.intersection_size)} 条；${scenario.action_accept || ""}`
+      ? `结果：达到门限，${countOnly ? "共同元素" : "交集"} ${fmt(result.intersection_size)} 条；${scenario.action_accept || ""}`
       : `结果：未达到门限（⊥）${result.reference_intersection == null ? "，协议未输出任何交集元素" : `，参考交集 ${fmt(result.reference_intersection)} 条（协议未输出）`}；${scenario.action_reject || ""}`,
     `耗时：墙钟 ${Number(result.wall_s || 0).toFixed(2)}s；协议总 ${Number(m.total_s || 0).toFixed(2)}s（离线 ${Number(m.offline_s || 0).toFixed(2)}s / 份额 ${Number(m.share_s || 0).toFixed(2)}s / 交集 ${Number(m.intersection_s || 0).toFixed(2)}s）；通信 ${Number(m.comm_mb || 0).toFixed(1)} MB`,
     `run_id：${result.run_id}`,
@@ -1548,10 +1667,10 @@ async function boot() {
     state.remote = config.remote || state.remote;
     state.distributed = config.distributed || state.distributed;
     state.limits = config.limits || state.limits;
-    state.scenarios = (config.scenarios || []).filter((scenario) => ["ad", "ride", "gene"].includes(scenario.id));
+    state.scenarios = config.scenarios || [];
     fillCapacityOptions();
     renderScenarioTabs();
-    const requested = new URLSearchParams(window.location.search).get("scenario") || "ad";
+    const requested = new URLSearchParams(window.location.search).get("scenario") || "med";
     applyScenario(requested, false);
     updateModePill();
     renderBackendBanner();
@@ -1562,6 +1681,7 @@ async function boot() {
   } catch (error) {
     toast(`读取配置失败：${error.message}`);
   }
+  startLiveStagePolling();
   syncSampleButtons();
 }
 

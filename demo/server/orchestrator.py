@@ -40,7 +40,7 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
     return value
 
 
-MAX_FILE_ITEMS = _env_int("PSI_MAX_ITEMS", 131072, 1024, 1048576)
+MAX_FILE_ITEMS = _env_int("PSI_MAX_ITEMS", 1048576, 1024, 1048576)
 MAX_N_LOG = min(20, max(8, (MAX_FILE_ITEMS - 1).bit_length()))
 _RE_HEX32 = re.compile(r"^[0-9a-f]{32}$")
 
@@ -364,6 +364,7 @@ def run_mock(cfg: dict[str, Any]) -> dict[str, Any]:
         metrics = _estimate_times(n, threshold, parties)
         stages = _stages_from_metrics(metrics, live=False)
     decision = "accept" if actual >= threshold else "reject"
+    count_only = scenario.get("result_granularity") == "count_only"
     return {
         "run_id": uuid.uuid4().hex[:12],
         "mode": "mock",
@@ -376,7 +377,7 @@ def run_mock(cfg: dict[str, Any]) -> dict[str, Any]:
         "size_b": size_b,
         "threshold": threshold,
         "actual_intersection": actual,
-        "intersection_preview": common_items[:20],
+        "intersection_preview": [] if count_only else common_items[:20],
         "intersection_size": actual if decision == "accept" else 0,
         "decision": decision,
         "parties": parties,
@@ -673,7 +674,7 @@ def run_live(cfg: dict[str, Any]) -> dict[str, Any]:
             ),
             "intersection_size": (real_size if accepted else 0) if file_mode
                                  else (parsed["intersection_size"] or 0),
-            "intersection_hashes": hashes if accepted else [],
+            "intersection_hashes": hashes if accepted and scenario.get("result_granularity") != "count_only" else [],
             "decision": parsed["decision"],
             "parties": parties,
             "metrics": {**metrics, "parties": parties, "threads": 1, "security": "binary default"},

@@ -58,7 +58,7 @@
     $("preview").textContent = lines.length
       ? `去重后 ${lines.length.toLocaleString()} 条 · 编码：${modeText}\n${head}${more}`
       : "文件只在当前浏览器里读取；上传前会先用节点公钥加密。";
-    $("stageBtn").disabled = state.busy || lines.length === 0;
+    $("stageBtn").disabled = state.remoteUploadRequired || state.busy || lines.length === 0;
     if (lines.length > MAX_ITEMS) {
       $("stageStatus").className = "node-status bad";
       $("stageStatus").textContent = `单方最多 ${MAX_ITEMS.toLocaleString()} 条；请先抽样。`;
@@ -112,6 +112,29 @@
       const data = await response.json();
       state.node = data.node || {};
       const binary = data.binary || {};
+      if (!binary.available) {
+        try {
+          const probe = await fetch(`/api/psi2p/probe?role=${state.role}`, { cache: "no-store" });
+          const target = await probe.json();
+          const url = new URL(target.url);
+          if (probe.ok && target.ok && target.binary && url.protocol === "https:" &&
+              url.origin !== window.location.origin) {
+            url.pathname = "/psi2p/node";
+            url.search = new URLSearchParams({ role: state.role }).toString();
+            const link = document.createElement("a");
+            link.href = url.href;
+            link.textContent = `打开 ${ROLE_LABEL[state.role].name} 的 HTTPS 上传页`;
+            const banner = $("nodeBanner");
+            banner.className = "node-status warn";
+            state.remoteUploadRequired = true;
+            banner.replaceChildren("当前页面由调度台提供，请在对应节点上传文件。 ", link);
+            $("stageBtn").disabled = true;
+            return;
+          }
+        } catch (_) {
+          // Keep the local node diagnostics if the configured node cannot be reached.
+        }
+      }
       const tls = data.tls || {};
       const tlsLine = tls.enabled
         ? `\n节点间链路：TLS 1.2+ · 证书指纹 ${String(tls.fingerprint || "").slice(0, 16)}…（执行时与对端互相固定校验）`
@@ -137,7 +160,7 @@
   }
 
   async function stage() {
-    if (state.busy) return;
+    if (state.remoteUploadRequired || state.busy) return;
     const text = currentText();
     const lines = normalizeLines(text);
     if (!lines.length) {

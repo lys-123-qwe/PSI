@@ -6,11 +6,18 @@
     config: null,
     nodes: { alice: null, bob: null },
     staged: { alice: null, bob: null },
+    autoStage: { alice: null, bob: null },
+    consumed: new Set(),
+    discovering: false,
+    discoveryTimer: null,
     result: null,
     busy: false,
     timer: null,
     startedAt: 0,
   };
+
+  const STAGE_AUTO_AGE = 1800;
+  const DISCOVERY_INTERVAL = 2500;
 
   const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
@@ -54,23 +61,42 @@
 
   function renderMpcCapabilities() {
     const caps = (state.config && state.config.mpc) || {};
+    const remote = Boolean(caps.remote);
     const select = $("gsProtocol");
     const hint = $("mpcCapability");
     const semi = select.querySelector('option[value="semi2k"]');
     const emulate = select.querySelector('option[value="emulate"]');
     const mpcOption = $("gsEngine").querySelector('option[value="mpc"]');
+    const engineHint = $("gsEngineHint");
     if (semi) semi.disabled = !caps.semi2k;
     if (emulate) emulate.disabled = !caps.emulate;
-    if (mpcOption) mpcOption.disabled = !caps.available;
+    if (mpcOption) {
+      mpcOption.disabled = !caps.available;
+      mpcOption.textContent = caps.available
+        ? (remote
+          ? `MPC：官方 F-count-SPDZ.mpc（转发到 ${caps.remote_console || "远端"} 执行）`
+          : "MPC：官方 F-count-SPDZ.mpc（变长桶，验证隐私链路）")
+        : "MPC：官方 F-count-SPDZ.mpc（当前控制台未就绪）";
+    }
+    if (engineHint) {
+      engineHint.className = "check " + (caps.available ? "ok" : "bad");
+      engineHint.textContent = remote
+        ? `本机没有 MP-SPDZ，但已连上远端控制台 ${caps.remote_console}：选 MPC 后 F-count 会在那台 Linux 上执行，本机只负责调度。`
+        : (caps.available
+          ? `MP-SPDZ 已就绪（${caps.protocol_default || "semi2k"}）：把 GS 引擎切到 MPC 即可跑 F-count 电路。`
+          : `当前控制台没有 MP-SPDZ 二进制（找 ${caps.mp_spdz || "~/TPSST/MP-SPDZ"}/emulate.x 或 semi2k-party.x），所以下拉里只剩 SHA-256。要跑 MPC：打开 LYS 服务器上的 http://59.70.82.96:8787/psi2p，或在本机 WSL 里设置 PSI_MP_SPDZ。`);
+    }
     if (!caps.available) {
       hint.className = "check bad";
-      hint.textContent = caps.error || "MP-SPDZ 不可用：服务器上既没有 emulate.x，也没有 semi2k-party.x。";
+      hint.textContent = caps.error || `MP-SPDZ 不可用：控制台所在机器 ${caps.mp_spdz || "~/TPSST/MP-SPDZ"} 下没有 emulate.x / semi2k-party.x。请把控制台跑在 Linux（或 WSL）上，并设置 PSI_MP_SPDZ。`;
       return;
     }
     hint.className = "check " + (caps.semi2k ? "ok" : "warn");
-    hint.textContent = caps.semi2k
-      ? `semi2k 已就绪（${caps.mp_spdz}）：可选真两方；F-count 使用官方 F-count-SPDZ.mpc 的变长桶结构。`
-      : `只有 emulate.x（${caps.mp_spdz}）：当前只能单进程验证电路，不含网络；编译 semi2k-party.x 后可切换真两方。`;
+    hint.textContent = remote
+      ? `远端 semi2k 已就绪（${caps.remote_console}，MP-SPDZ ${caps.mp_spdz || ""}）：MPC 请求会转发过去执行。`
+      : (caps.semi2k
+        ? `semi2k 已就绪（${caps.mp_spdz}）：可选真两方；F-count 使用官方 F-count-SPDZ.mpc 的变长桶结构。`
+        : `只有 emulate.x（${caps.mp_spdz}）：当前只能单进程验证电路，不含网络；编译 semi2k-party.x 后可切换真两方。`);
   }
 
   function syncGSEngine() {
@@ -115,6 +141,26 @@
         `<br /><span style="color:#e0a800">${bands.reject_at_most} &lt; 交集 &lt; ${bands.accept_at_least} 是论文的模糊区，通过或 ⊥ 都正常。</span>` +
         `<br />${plan.rounds} 轮时误拒上界 ≤ ${pct(conf.false_reject_max)}，误接受上界 ≤ ${pct(conf.false_accept_max)}。` +
         `<br /><span style="color:var(--muted,#8b9bb4)">演示建议：k 取实际交集的 1/2 以下（稳定通过）或 2 倍以上（稳定拒绝），不要贴在交集附近。</span>`;
+      const n = Math.max(
+        Number((state.staged.alice || {}).count || 0),
+        Number((state.staged.bob || {}).count || 0),
+      );
+      if (engine === "mpc" && n > 0) {
+        const ell = Number(plan.ell) || 1;
+        const expected = n / Math.pow(2, ell);
+        const estimate = expected + 4 * Math.sqrt(expected) + 4;
+        if (estimate > 64) {
+          const needBits = Math.ceil(Math.log2(Math.max(1, estimate / 64)));
+          const minK = Math.pow(2, Math.max(0, ell + needBits - 2)) + 1;
+          box.className = "check bad";
+          box.innerHTML +=
+            `<br /><b style="color:#ff6b6b">MPC 桶宽预检：约 ${Math.round(estimate).toLocaleString()} 条/桶，超过 F-count 适配层上限 64。</b>` +
+            `<br />当前 ${n.toLocaleString()} 条、k=${Number(raw).toLocaleString()}；请把 k 提高到约 ${minK.toLocaleString()} 以上，或改用 SHA-256 引擎。`;
+        } else {
+          box.innerHTML +=
+            `<br /><span style="color:var(--muted,#8b9bb4)">MPC 桶宽预检：约 ${Math.round(estimate)} 条/桶 ≤ 64，可以运行。</span>`;
+        }
+      }
       $("gsRoundsCheck").className = "check " + (strict ? "ok" : "warn");
       $("gsRoundsCheck").textContent = strict
         ? `当前 ${plan.rounds} 轮：置信够用。`
@@ -199,7 +245,97 @@
     } finally {
       renderSides();
       updateRunBtn();
+      refreshGsPlan();
     }
+  }
+
+  function setAutoHint(text, kind) {
+    const box = $("autoStageHint");
+    if (!box) return;
+    box.className = "check" + (kind ? " " + kind : "");
+    box.innerHTML = text;
+  }
+
+  function stageAgeText(item) {
+    const age = Number(item.age_s || 0);
+    if (age < 90) return Math.max(0, Math.round(age)) + " 秒前";
+    const minutes = Math.round(age / 60);
+    return minutes < 60 ? minutes + " 分钟前" : Math.round(minutes / 60) + " 小时前";
+  }
+
+  async function discoverStages() {
+    if (state.busy || state.discovering) return;
+    state.discovering = true;
+    const labels = { alice: "Alice", bob: "Bob" };
+    try {
+      const results = await Promise.all(["alice", "bob"].map(async (role) => {
+        try {
+          const response = await fetch(
+            "/api/psi2p/staged/live?role=" + encodeURIComponent(role) + "&max_age=" + STAGE_AUTO_AGE,
+            { cache: "no-store" }
+          );
+          const data = await response.json();
+          return { role, ok: response.ok && data.ok !== false, data };
+        } catch (error) {
+          return { role, ok: false, data: { error: error.message } };
+        }
+      }));
+      const notes = [];
+      for (const { role, ok, data } of results) {
+        const label = labels[role];
+        if (!ok) {
+          notes.push(`${label} 节点不可达`);
+          continue;
+        }
+        const items = Array.isArray(data.items) ? data.items : [];
+        const input = $(role === "alice" ? "stageAlice" : "stageBob");
+        const current = input.value.trim();
+        const autoId = state.autoStage[role];
+        const consumed = state.consumed.has(current);
+        if (!items.length) {
+          notes.push(`${label} 暂无最近上传`);
+          if (current && consumed) {
+            setCheck(role, "上一轮的 stage_id 已被使用；新的上传会自动填入。", "warn");
+          }
+          continue;
+        }
+        const newest = items[0];
+        const canReplace = !current || current === autoId || consumed;
+        if (!canReplace) {
+          const match = items.find((item) => item.stage_id === current);
+          if (match) {
+            notes.push(`${label} 手填值有效 · ${Number(match.count).toLocaleString()} 条`);
+          } else {
+            notes.push(`${label} 保留手填值（节点上有 ${items.length} 份最近上传）`);
+          }
+          continue;
+        }
+        if (current !== newest.stage_id) {
+          input.value = newest.stage_id;
+          state.autoStage[role] = newest.stage_id;
+          state.staged[role] = null;
+          updateRunBtn();
+        }
+        const verifiedId = state.staged[role] && state.staged[role].stage_id;
+        if (verifiedId !== newest.stage_id) {
+          verifyStage(role);
+        }
+        notes.push(`${label} 已自动填入 · ${Number(newest.count).toLocaleString()} 条 · ${stageAgeText(newest)} · 节点 ${esc(newest.node || "")}`);
+      }
+      setAutoHint(
+        "自动发现：上传后每 2.5 秒检查一次；只同步 stage_id、条数和有效期，不传集合或哈希。" +
+        "<br />当前：" + notes.join("；"),
+        results.every((item) => item.ok) ? "" : "bad"
+      );
+    } finally {
+      state.discovering = false;
+    }
+  }
+
+  function startDiscovery() {
+    clearInterval(state.discoveryTimer);
+    state.discoveryTimer = setInterval(discoverStages, DISCOVERY_INTERVAL);
+    discoverStages();
   }
 
   function startTimer() {
@@ -271,6 +407,8 @@
       state.result = data;
       renderResult(data);
       if (data.ok) {
+        if (state.staged.alice) state.consumed.add(state.staged.alice.stage_id);
+        if (state.staged.bob) state.consumed.add(state.staged.bob.stage_id);
         banner("两方求交完成；两个节点已删除各自的暂存文件。", "ok");
       } else {
         banner("运行未完成：" + esc(data.error || "未知错误"), "bad");
@@ -314,6 +452,11 @@
       ["判定", rejected ? "⊥ 未达到" : (gs ? "GS 通过 → PSI" : (hasThreshold ? "≥ k 通过" : "直接返回基数"))],
       ...(gs ? [
         ["GS 参数", `ℓ=${gs.ell} · p=${gs.p} · τ=${gs.tau}/${gs.rounds}`],
+        ...(gs.compile_s != null ? [
+          ["GS 编译", `${Number(gs.compile_s).toFixed(2)}s`],
+          ["GS 在线执行", `${Number(gs.run_s || 0).toFixed(2)}s`],
+        ] : []),
+        ...(data.mpc_execution ? [["MPC 执行位置", `${data.mpc_execution.console || data.mpc_execution.mode}`]] : []),
         ...(gs.bands ? [["GS 保证区间", `f≥${gs.bands.accept_at_least} 通过 · f≤${gs.bands.reject_at_most} ⊥ · 中间模糊`]] : []),
         ...(gs.confidence ? [["GS 误判上界", `误拒 ≤ ${(Number(gs.confidence.false_reject_max) * 100).toFixed(1)}% · 误接受 ≤ ${(Number(gs.confidence.false_accept_max) * 100).toFixed(1)}%`]] : []),
         ["GS 命中", gs.hits == null ? `MPC 只回比较位 · τ=${gs.tau}` : `${gs.hits}/${gs.rounds} · 估计交集 ${gs.estimated_intersection}`],
@@ -324,7 +467,12 @@
       ["链路加密", tlsOn
         ? `${tsec.tls_version || "TLSv1.2+"} · ${tsec.cipher || "已握手"}${tsec.mutual ? " · 双向证书固定" : " · 服务器证书固定"}${tsec.plaintext_loopback_only ? " · 明文端口仅回环" : ""}`
         : "明文 TCP"],
-      ["调度台总耗时", `${Number(data.elapsed_s || 0).toFixed(2)}s`],
+      ["端到端总耗时（含节点启动）", `${Number(data.elapsed_s || 0).toFixed(2)}s`],
+      ...(data.timings ? [
+        ["GS 阶段耗时", `${Number(data.timings.gs_s || 0).toFixed(2)}s`],
+        ["PSI 协议耗时", `${Number(data.timings.psi_s || 0).toFixed(2)}s`],
+        ["调度/启动开销", `${Number(data.timings.orchestration_s || 0).toFixed(2)}s`],
+      ] : []),
       ["Alice 节点", `${stateText(data.alice && data.alice.state)} · ${data.alice && data.alice.elapsed_s != null ? Number(data.alice.elapsed_s).toFixed(2) + "s" : "—"}`],
       ["Bob 节点", `${stateText(data.bob && data.bob.state)} · ${data.bob && data.bob.elapsed_s != null ? Number(data.bob.elapsed_s).toFixed(2) + "s" : "—"}`],
       ["暂存清理", (cleanup.alice_staged_cleared && cleanup.bob_staged_cleared) ? "两节点已删除" : "待确认"],
@@ -466,7 +614,16 @@
       data.gs && data.gs.bands
         ? `GS 保证：交集 ≥ ${data.gs.bands.accept_at_least} 高概率通过；≤ ${data.gs.bands.reject_at_most} 高概率只回 ⊥；中间是论文模糊区（${data.gs.rounds} 轮，误判上界 ${(Number(data.gs.confidence.false_accept_max) * 100).toFixed(1)}%/${(Number(data.gs.confidence.false_reject_max) * 100).toFixed(1)}%）。`
         : `GS 保证：未启用门限。`,
-      `传输：${data.transport === "relay" ? "盲中继（只看到 TLS 字节）" : "P2P 直连"}；链路：${tlsOn ? `${tsec.tls_version || "TLSv1.2+"} + ${tsec.cipher || "已握手"} + ${tsec.mutual ? "双向" : "单向"}证书指纹固定` : "明文 TCP"}；调度台总耗时 ${Number(data.elapsed_s || 0).toFixed(2)}s`,
+      `传输：${data.transport === "relay" ? "盲中继（只看到 TLS 字节）" : "P2P 直连"}；链路：${tlsOn ? `${tsec.tls_version || "TLSv1.2+"} + ${tsec.cipher || "已握手"} + ${tsec.mutual ? "双向" : "单向"}证书指纹固定` : "明文 TCP"}；端到端总耗时 ${Number(data.elapsed_s || 0).toFixed(2)}s`,
+      ...(data.timings ? [
+        `耗时拆分：GS ${Number(data.timings.gs_s || 0).toFixed(2)}s + PSI ${Number(data.timings.psi_s || 0).toFixed(2)}s + 调度/启动 ${Number(data.timings.orchestration_s || 0).toFixed(2)}s（总耗时不是纯密码学计算）`,
+      ] : []),
+      ...(data.mpc_execution ? [
+        `MPC 执行位置：${data.mpc_execution.console || data.mpc_execution.mode}（本机没有 MP-SPDZ，只转发请求）`,
+      ] : []),
+      ...(data.gs && data.gs.compile_s != null ? [
+        `GS 分项：MP-SPDZ 编译 ${Number(data.gs.compile_s).toFixed(2)}s + 在线执行 ${Number(data.gs.run_s || 0).toFixed(2)}s（论文对比应看在线执行，不含编译）`,
+      ] : []),
       `隐私边界：调度台只收到 stage_id、条数、状态和交集基数；未收到任何一方的集合或明文哈希。`,
       `暂存清理：${data.cleanup && data.cleanup.alice_staged_cleared && data.cleanup.bob_staged_cleared ? "两节点均已删除" : "见节点状态"}`,
       "说明：GS 阶段只在节点计算 ell 位哈希像，控制面不接收元素；GS 不通过时不会启动 PSI。完整 F-count/SPDZ 口径与三方 Qin-3 见性能页。",
@@ -525,6 +682,9 @@
     state.result = null;
     state.staged.alice = null;
     state.staged.bob = null;
+    state.autoStage.alice = null;
+    state.autoStage.bob = null;
+    state.consumed.clear();
     $("stageAlice").value = "";
     $("stageBob").value = "";
     setCheck("alice", "上一轮的 stage_id 已被使用并销毁，请重新上传。", "bad");
@@ -560,7 +720,7 @@
         ? "盲中继模式：协议字节只经过中继转发，不解析、不落盘。"
         : "P2P 直连：Bob 节点直接连接 Alice 节点的协议端口。");
     });
-    loadConfig().then(refreshNodes).catch((error) => {
+    loadConfig().then(refreshNodes).then(startDiscovery).catch((error) => {
       banner("读取两方配置失败：" + esc(error.message), "bad");
     });
     flowIdle();

@@ -25,6 +25,8 @@ from urllib import error, request
 from urllib.parse import urlsplit
 
 from orchestrator import MAX_FILE_ITEMS, MAX_N_LOG
+import health_profile
+import upload_crypto
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEMO_ROOT = os.path.dirname(ROOT)
@@ -145,6 +147,36 @@ def _normalize_set(raw: Any, label: str = "集合") -> list[str]:
     return out
 
 
+def _parse_upload_text(text: str, role: int) -> tuple[list[str], list[dict[str, Any]], dict[str, Any], str]:
+    """Parse a v3 structured upload, with a legacy hash-only fallback.
+
+    v3 is a JSON object sealed by the participant browser/CLI.  It contains
+    the same element set used by PSI plus optional allow-listed health fields
+    for node-local aggregation.  The control plane never sees this plaintext.
+    """
+    stripped = str(text or "").strip()
+    if not stripped.startswith("{"):
+        return _normalize_set(stripped, "本节点集合"), [], {}, "none"
+    try:
+        payload = json.loads(stripped)
+    except json.JSONDecodeError:
+        raise ValueError("加密正文不是合法 JSON，也不是换行哈希集合") from None
+    if not isinstance(payload, dict):
+        raise ValueError("加密正文必须是 JSON 对象")
+    version = payload.get("v", payload.get("version", 0))
+    if int(version or 0) not in {3} and payload.get("mode") != "elements+profile":
+        raise ValueError("不支持的结构化上传版本")
+    values = _normalize_set(payload.get("elements"), "本节点集合")
+    records = health_profile.normalize_records(payload.get("records") or [], role)
+    schema = payload.get("schema") if isinstance(payload.get("schema"), dict) else {}
+    scope = str(schema.get("scope") or payload.get("scope") or "party").strip().lower()
+    if scope not in {"party", "cohort"}:
+        scope = "party"
+    if scope == "cohort" and not any(row.get("cohort") == "shared" for row in records):
+        scope = "party"
+    return values, records, schema, scope
+
+
 def _cleanup_staged() -> None:
     now = _now()
     with _LOCK:
@@ -207,25 +239,42 @@ def stage(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("请求体必须是 JSON 对象")
     role = payload.get("role")
-    if role not in (None, ""):
-        try:
-            role = int(role)
-        except (TypeError, ValueError):
-            raise ValueError("role 必须是 0/1/2") from None
-        if role not in (0, 1, 2):
-            raise ValueError("role 必须是 0/1/2")
-        if role not in ROLES:
-            raise ValueError(f"本节点未配置角色 P{role}；当前角色：{', '.join(f'P{item}' for item in ROLES)}")
-    values = _normalize_set(payload.get("set", payload.get("hashes")), "本节点集合")
+    if role in (None, ""):
+        raise ValueError("必须指定本节点角色 role=0/1/2")
+    try:
+        role = int(role)
+    except (TypeError, ValueError):
+        raise ValueError("role 必须是 0/1/2") from None
+    if role not in (0, 1, 2):
+        raise ValueError("role 必须是 0/1/2")
+    if role not in ROLES:
+        raise ValueError(f"本节点未配置角色 P{role}；当前角色：{', '.join(f'P{item}' for item in ROLES)}")
+    if payload.get("set") is not None or payload.get("hashes") is not None:
+        raise ValueError("节点不再接受裸哈希集合；请由参与方页面加密成信封后上传")
+    envelope = payload.get("envelope")
+    if not isinstance(envelope, dict):
+        raise ValueError("缺少加密信封；参与方页面会先用本节点公钥封装哈希")
+    role_binding = f"node-p{role}"
+    try:
+        decrypted = upload_crypto.open_upload(envelope, role_binding)
+    except ValueError as exc:
+        raise ValueError(f"加密信封无效：{exc}") from None
+    values, records, schema, profile_scope = _parse_upload_text(decrypted, role)
     if not values:
         raise ValueError("集合为空；至少需要 1 条 32 位十六进制哈希")
     _cleanup_staged()
     staged_id = uuid.uuid4().hex[:20]
-    path = os.path.join(_stage_dir(), f"stage-{staged_id}.txt")
+    path = os.path.join(_stage_dir(), f"stage-{staged_id}.json")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(values))
+        json.dump({
+            "v": 3,
+            "elements": values,
+            "records": records,
+            "schema": schema,
+            "scope": profile_scope,
+        }, handle, ensure_ascii=False, separators=(",", ":"))
         handle.write("\n")
     if os.name == "posix":
         try:
@@ -235,6 +284,23 @@ def stage(payload: dict[str, Any]) -> dict[str, Any]:
     digest = hashlib.sha256("\n".join(values).encode("utf-8")).hexdigest()[:16]
     ttl = float(payload.get("ttl", STAGED_TTL))
     ttl = min(6 * 3600.0, max(60.0, ttl))
+    scenario = str(payload.get("scenario", "") or "").strip().lower()
+    scenario = re.sub(r"[^a-z0-9_-]", "", scenario)[:20]
+    try:
+        envelope_version = int(envelope.get("v") or 0)
+    except (TypeError, ValueError):
+        envelope_version = 0
+    upload_meta = {
+        "mode": "envelope",
+        "version": envelope_version,
+        "alg": str(envelope.get("alg") or ""),
+        "fingerprint": upload_crypto.agent_public_material().get("fingerprint", ""),
+        "plaintext_uploaded": False,
+        "node_received": "本角色 32-hex 哈希 + 白名单分析字段" if records else "本角色 32-hex 哈希",
+        "profile_mode": "node-local-aggregate" if records else "none",
+        "profile_scope": profile_scope if records else "none",
+        "profile_fields": health_profile.field_names(role) if records else [],
+    }
     with _LOCK:
         _STAGED[staged_id] = {
             "path": path,
@@ -242,8 +308,13 @@ def stage(payload: dict[str, Any]) -> dict[str, Any]:
             "created_at": _now(),
             "expires_at": _now() + ttl,
             "digest": digest,
-            "scenario": str(payload.get("scenario", "")),
+            "scenario": scenario,
             "role": role,
+            "profile_available": bool(records),
+            "profile_scope": profile_scope if records else "none",
+            "profile_fields": health_profile.field_names(role) if records else [],
+            "profile_records": len(records),
+            "upload": upload_meta,
         }
     return {
         "staged": True,
@@ -253,7 +324,13 @@ def stage(payload: dict[str, Any]) -> dict[str, Any]:
         "count": len(values),
         "digest": digest,
         "role": role,
+        "scenario": scenario,
+        "profile_available": bool(records),
+        "profile_scope": profile_scope if records else "none",
+        "profile_fields": health_profile.field_names(role) if records else [],
+        "profile_records": len(records),
         "expires_in": int(ttl),
+        "upload": upload_meta,
     }
 
 
@@ -270,8 +347,81 @@ def staged_info(staged_id: str) -> dict[str, Any]:
         "digest": item["digest"],
         "role": item.get("role"),
         "scenario": item.get("scenario", ""),
+        "profile_available": bool(item.get("profile_available")),
+        "profile_scope": item.get("profile_scope", "none"),
+        "profile_fields": list(item.get("profile_fields") or []),
+        "profile_records": int(item.get("profile_records") or 0),
         "expires_in": max(0, int(item["expires_at"] - _now())),
+        "upload": item.get("upload") or {},
     }
+
+
+def profile(staged_id: str) -> dict[str, Any]:
+    """Return only a node-local aggregate profile for one staged upload."""
+    info = staged_info(staged_id)
+    if not info.get("profile_available"):
+        return {
+            "ok": True,
+            "available": False,
+            "staged_id": staged_id,
+            "node": NODE_NAME,
+            "role": info.get("role"),
+            "scope": "none",
+            "reason": "该参与方只上传了 PSI 哈希，未提供白名单分析字段",
+        }
+    payload = _read_staged(staged_id)
+    role = int(info.get("role") or 0)
+    scope = str(payload.get("scope") or info.get("profile_scope") or "party")
+    result = health_profile.build_profile(payload.get("records") or [], role, scope)
+    result.update({
+        "ok": True,
+        "available": True,
+        "staged_id": staged_id,
+        "node": NODE_NAME,
+        "role": role,
+    })
+    return result
+
+
+def list_staged(max_age: float = 300.0) -> list[dict[str, Any]]:
+    """List recent staged uploads without exposing any set material.
+
+    The console uses this to discover a participant's new upload and fill the
+    matching role automatically.  Only role, count, digest, scenario and expiry
+    are returned; the staged hashes never leave the node.
+    """
+    _cleanup_staged()
+    try:
+        window = float(max_age)
+    except (TypeError, ValueError):
+        window = 300.0
+    window = max(30.0, min(3600.0, window))
+    cutoff = _now() - window
+    with _LOCK:
+        items = [
+            (staged_id, item)
+            for staged_id, item in _STAGED.items()
+            if float(item.get("created_at") or 0) >= cutoff
+        ]
+        items.sort(key=lambda pair: float(pair[1].get("created_at") or 0), reverse=True)
+        return [
+            {
+                "staged_id": staged_id,
+                "node": NODE_NAME,
+                "role": item.get("role"),
+                "count": item.get("count"),
+                "digest": item.get("digest"),
+                "scenario": item.get("scenario", ""),
+                "profile_available": bool(item.get("profile_available")),
+                "profile_scope": item.get("profile_scope", "none"),
+                "profile_fields": list(item.get("profile_fields") or []),
+                "profile_records": int(item.get("profile_records") or 0),
+                "created_at": int(item.get("created_at") or 0),
+                "expires_in": max(0, int(float(item.get("expires_at") or 0) - _now())),
+                "upload": item.get("upload") or {},
+            }
+            for staged_id, item in items
+        ]
 
 
 def _probe_allowed(url: str) -> bool:
@@ -375,15 +525,30 @@ def probe(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _read_staged(staged_id: str) -> list[str]:
+def _read_staged(staged_id: str) -> dict[str, Any]:
     info = staged_info(staged_id)
     with _LOCK:
         item = _STAGED[staged_id]
     with open(item["path"], "r", encoding="utf-8") as handle:
-        values = [line.strip() for line in handle if line.strip()]
+        raw = handle.read().strip()
+    if raw.startswith("{"):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            raise ValueError("暂存文件损坏，请重新上传") from None
+    else:
+        payload = {"v": 2, "elements": [line.strip() for line in raw.splitlines() if line.strip()]}
+    values = _normalize_set(payload.get("elements"), "暂存集合")
     if len(values) != info["count"]:
         raise ValueError("暂存集合在读取时发生变化，请重新上传")
-    return values
+    role = int(info.get("role") or 0)
+    records = health_profile.normalize_records(payload.get("records") or [], role)
+    return {
+        "elements": values,
+        "records": records,
+        "schema": payload.get("schema") if isinstance(payload.get("schema"), dict) else {},
+        "scope": str(payload.get("scope") or info.get("profile_scope") or "party"),
+    }
 
 
 def node_status() -> dict[str, Any]:
@@ -420,8 +585,8 @@ def node_status() -> dict[str, Any]:
         "active_runs": len(active),
         "staged_sets": staged,
         "result_export": _result_export_enabled(),
-        "capabilities": ["stage", "start", "progress", "cancel", "distributed", "probe", "p0-result"],
-        "note": "节点只接收本角色的哈希集合；不接收其他角色明文或哈希。",
+        "capabilities": ["stage", "profile", "start", "progress", "cancel", "distributed", "probe", "p0-result"],
+        "note": "节点只接收本角色的哈希集合和白名单分析字段；不接收其他角色明文或哈希。",
     }
 
 
@@ -625,7 +790,7 @@ def start(payload: dict[str, Any]) -> dict[str, Any]:
         peer_hosts[peer_role] = _peer_host(host, str(payload.get("advertise_host", "")).strip())
     staged_id = str(payload.get("staged_id", "")).strip()
     if staged_id:
-        values = _read_staged(staged_id)
+        values = _read_staged(staged_id)["elements"]
     else:
         values = _normalize_set(payload.get("set"), "本节点集合")
     if not values:

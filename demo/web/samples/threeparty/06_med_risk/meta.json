@@ -1,0 +1,18 @@
+{
+  "id": "06_med_risk",
+  "scenario": "med",
+  "files": {
+    "A": "06_med_risk/A.txt",
+    "B": "06_med_risk/B.txt",
+    "C": "06_med_risk/C.txt"
+  },
+  "size_a": 1200,
+  "size_b": 1000,
+  "size_c": 800,
+  "intersection": 300,
+  "threshold_pass": 200,
+  "threshold_reject": 400,
+  "capacity_n_log": 11,
+  "capacity_n": 2048,
+  "purpose": "医疗 AI 问诊风险标签核对，约 15 秒"
+}

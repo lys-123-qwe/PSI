@@ -406,6 +406,66 @@ def status(force: bool = False) -> dict[str, Any]:
     return payload
 
 
+def live_staged(max_age: float = 300.0) -> dict[str, Any]:
+    """Aggregate recent stage metadata from every node.
+
+    The console only needs to know which role uploaded and which staged_id to
+    use.  Set contents, hashes and envelopes are never part of this response.
+    """
+    cfg = _load_config()
+    try:
+        window = float(max_age)
+    except (TypeError, ValueError):
+        window = 300.0
+    window = max(30.0, min(3600.0, window))
+    if not cfg["nodes"]:
+        return {
+            "ok": False,
+            "staged": [],
+            "errors": ["未配置分布式节点"],
+            "max_age": window,
+            "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+    def fetch(node: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+        try:
+            payload = _request_json(
+                node,
+                "/api/node/staged?max_age=%d" % int(window),
+                timeout=4.0,
+                token=cfg["token"],
+            )
+            rows = payload.get("staged") if isinstance(payload, dict) else []
+            result = []
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                item = dict(row)
+                item["node_name"] = node["name"]
+                item["node_url"] = node["url"]
+                result.append(item)
+            return result, ""
+        except DistributedError as exc:
+            return [], str(exc)
+
+    with ThreadPoolExecutor(max_workers=min(4, len(cfg["nodes"]))) as pool:
+        outputs = list(pool.map(fetch, cfg["nodes"]))
+    staged: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for rows, message in outputs:
+        staged.extend(rows)
+        if message:
+            errors.append(message)
+    staged.sort(key=lambda item: float(item.get("created_at") or 0), reverse=True)
+    return {
+        "ok": not errors or bool(staged),
+        "staged": staged,
+        "errors": errors,
+        "max_age": window,
+        "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 def _role_label(role: int) -> str:
     return {0: "接收方 P0", 1: "发送方 P1", 2: "发送方 P2"}.get(role, f"P{role}")
 
@@ -484,7 +544,8 @@ def _start_role(role: int, node: dict[str, Any], run_id: str, n_log: int, thresh
     return _request_json(node, "/api/node/start", payload, timeout=_HTTP_TIMEOUT, token=token)
 
 
-def _validate_staged(cfg: dict[str, Any], staged: dict[str, Any]) -> tuple[dict[int, str], dict[int, int]]:
+def _validate_staged(cfg: dict[str, Any], staged: dict[str, Any],
+                     scenario_id: str = "") -> tuple[dict[int, str], dict[int, int]]:
     ids: dict[int, str] = {}
     counts: dict[int, int] = {}
     for role in (0, 1, 2):
@@ -509,11 +570,108 @@ def _validate_staged(cfg: dict[str, Any], staged: dict[str, Any]) -> tuple[dict[
                 raise ValueError(f"P{role} 暂存记录的角色字段非法") from None
             if reported != role:
                 raise ValueError(f"P{role} 的 staged_id 实际属于 P{reported}，请检查各方上传的节点")
+        stored_scenario = str(info.get("scenario") or "").strip().lower()
+        stored_scenario = re.sub(r"[^a-z0-9_-]", "", stored_scenario)
+        wanted_scenario = str(scenario_id or "").strip().lower()
+        wanted_scenario = re.sub(r"[^a-z0-9_-]", "", wanted_scenario)
+        if wanted_scenario and stored_scenario and stored_scenario != wanted_scenario:
+            raise ValueError(
+                f"P{role} 的 staged_id 属于场景 {stored_scenario}，与本次 {wanted_scenario} 不一致"
+            )
         ids[role] = staged_id
         counts[role] = int(info.get("count") or 0)
         if counts[role] <= 0:
             raise ValueError(f"P{role} 暂存集合为空")
     return ids, counts
+
+
+def inspect_staged(role: Any, staged_id: str) -> dict[str, Any]:
+    """Return only non-sensitive metadata for one staged reference."""
+    try:
+        role_value = int(role)
+    except (TypeError, ValueError):
+        raise ValueError("role 必须是 0/1/2") from None
+    if role_value not in (0, 1, 2):
+        raise ValueError("role 必须是 0/1/2")
+    value = str(staged_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value):
+        raise ValueError("staged_id 格式不正确")
+    cfg = _load_config()
+    if not cfg["configured"] or not cfg["enabled"]:
+        raise DistributedError("未配置分布式节点；请填写 demo/distributed-nodes.json")
+    node = cfg["role_map"].get(role_value)
+    if node is None:
+        raise ValueError(f"未配置 P{role_value} 节点")
+    info = _request_json(node, "/api/node/staged?" + urlencode({"id": value}),
+                         timeout=5.0, token=cfg["token"])
+    reported = info.get("role")
+    if reported not in (None, ""):
+        try:
+            reported = int(reported)
+        except (TypeError, ValueError):
+            raise ValueError("暂存记录的角色字段非法") from None
+        if reported != role_value:
+            raise ValueError(f"这个 staged_id 属于 P{reported}，不能填在 P{role_value}")
+    count = int(info.get("count") or 0)
+    if count <= 0:
+        raise ValueError("暂存集合为空")
+    return {
+        "ok": True,
+        "role": role_value,
+        "node": node["name"],
+        "url": node["url"],
+        "count": count,
+        "digest": str(info.get("digest") or ""),
+        "scenario": str(info.get("scenario") or ""),
+        "profile_available": bool(info.get("profile_available")),
+        "profile_scope": str(info.get("profile_scope") or "none"),
+        "profile_fields": list(info.get("profile_fields") or []),
+        "profile_records": int(info.get("profile_records") or 0),
+        "expires_in": int(info.get("expires_in") or 0),
+        "upload": info.get("upload") or {},
+    }
+
+
+def profiles(staged: dict[str, Any], scenario_id: str = "med") -> dict[str, Any]:
+    """Fetch only aggregate profiles from the three participant nodes.
+
+    This is the control-plane boundary for the health Agent.  The returned
+    objects contain statistics, never rows, identifiers, hashes or envelopes.
+    """
+    cfg = _load_config()
+    if not cfg["configured"] or not cfg["enabled"]:
+        raise DistributedError("未配置分布式节点；请填写 demo/distributed-nodes.json")
+    ids, _counts = _validate_staged(cfg, staged, scenario_id)
+    items: list[dict[str, Any]] = []
+    for role in (0, 1, 2):
+        node = cfg["role_map"][role]
+        payload = _request_json(
+            node,
+            "/api/node/profile?" + urlencode({"id": ids[role]}),
+            timeout=8.0,
+            token=cfg["token"],
+        )
+        if not isinstance(payload, dict):
+            raise DistributedError(f"P{role} 节点返回了非对象画像")
+        reported = payload.get("role")
+        if reported not in (None, "") and int(reported) != role:
+            raise DistributedError(f"P{role} 画像角色不匹配")
+        payload = dict(payload)
+        payload.setdefault("node", node["name"])
+        payload.setdefault("url", node["url"])
+        items.append(payload)
+    return {
+        "ok": True,
+        "profiles": items,
+        "boundary": {
+            "mode": "node-local-aggregate",
+            "raw_rows_to_control_plane": 0,
+            "raw_hashes_to_control_plane": False,
+            "envelopes_to_control_plane": False,
+            "identifiers_in_profiles": False,
+            "min_cell": 50,
+        },
+    }
 
 
 def _capacity(payload: dict[str, Any], sizes: dict[int, int]) -> int:
@@ -669,7 +827,7 @@ def _run(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("transport 只能是 direct 或 relay")
     staged = payload.get("staged") or {}
     if staged and transport == "direct":
-        staged_ids, sizes = _validate_staged(cfg, staged)
+        staged_ids, sizes = _validate_staged(cfg, staged, scenario_id)
         values: dict[int, list[str]] = {}
     elif transport == "relay":
         cfg_file = orchestrator.validate_config({**payload, "mode": "distributed"})

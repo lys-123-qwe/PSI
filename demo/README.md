@@ -4,6 +4,7 @@
 
 > 换一台电脑、发给别人、局域网共享或部署到新服务器，见 `demo/SHARE.md`。
 > 对方只装了 Python 时，解压后双击 `start-demo.cmd`；要用真实协议再双击 `connect-server.cmd`。
+> 医疗 AI 问诊 / 基因匹配两个场景的痛点、论文清单、三方数据契约和 3 天落地流程，见 `demo/MEDICAL_GENE_SCENARIOS.md`。
 
 ## 这套东西是什么
 
@@ -30,7 +31,7 @@
 - 运行失败的错误卡片支持“复制错误”，可把中文原因 + 原始堆栈直接发群里。
 - 页脚“部署自检”会显示服务地址、版本、启动时间、前端资源时间，并检查前端文件、Python、真实后端、bench 数据、数据目录和任务状态。
 - `/api/version`、`/api/selfcheck` 可在现场用 curl 快速核对；`--host 0.0.0.0` 时启动日志会打印可访问的 LAN 地址。
-- 3 个场景：广告转化归因、拼车路线匹配、基因医疗比对。
+- 4 个场景：医疗 AI 问诊风险核对、基因位点匹配、广告转化归因、拼车路线匹配；医疗/基因只输出交集条数与门限结论，不展示元素明细。
 - 儿童教育卡片只做合规提示，不接真实数据。
 - 零第三方依赖：Python 标准库 + 原生 HTML/CSS/JS，离线可跑。
 
@@ -62,7 +63,7 @@ cd demo
 
 - `/`：首页，右上角可在“演示模式 / 真实后端”之间切换；
 - `/real3`：三份真实文件的三方门限求交；`/real` 是两方各自上传的求交页。
-- `/node`：每个节点自己的参与方上传页；参与方只上传自己的文件，页面只返回 `staged_id`。
+- `/node`：每个节点自己的参与方上传页；支持拖拽、点击选择、直接粘贴，CSV/TSV 可选元素列，页面只返回 `staged_id`。
 
 启动时会自动选择：本地 `MYPSI_BIN` 或 `PSI_REMOTE` / `remote-backend.txt` 中第一个可用的远程真实后端 → 首页默认进真实模式；不可用 → 首页默认演示模式。两种模式始终都能在页面上切换。
 
@@ -77,16 +78,70 @@ Windows 本地没有 Linux ELF 时，把 `remote-backend.example.txt` 复制成 
 - 三方各选一个 `.txt/.csv`，每行一个元素（CSV 请先抽成一列）；A 方是接收方，B/C 是发送方。
 - 样例区提供「载入样例并演示通过（k=200）」和「载入样例并演示拒绝（k=400）」：自动下载当前场景 A/B/C = 1,200/1,000/800 行样例（共同 300 条）、设置门限并启动真实三方协议，适合现场一键复现通过/⊥。
 - 浏览器本地做 `SHA-256`，取前 16 字节（32 位 hex）后上传；HTTP 请求里没有明文，服务端临时目录也只写哈希（`tempfile.mkdtemp`，跑完即删）。
-- 容量按最大集合自动取 `2^N`（N=8..17）；门限 k 由页面输入。交集由协议真实计算，结果页再用哈希映射回浏览器里的原始元素。
+- 容量按最大集合自动取 `2^N`（N=8..17）；门限 k 由页面输入。交集由协议真实计算；广告/拼车场景会把哈希映射回浏览器里的原始元素，医疗/基因场景只显示交集条数与门限结论。
 - 未达门限时协议输出 ⊥；页面上的「参考交集」是服务端对三份哈希本地比对的讲解值，不是协议输出。
 - API：`POST /api/run`，`{"mode":"file","scenario":"ad","threshold":100,"set_a":"<hex\\n...>","set_b":"...","set_c":"..."}`。
 
 限制与口径：
 
-- 单方 ≤ 131,072 条（代码里 `setNum` 只映射到 `2^17`），超了服务端直接拒绝。
+- 单方 ≤ 1,048,576 条（2^20），超了服务端直接拒绝。
 - 参考实验机（含约 2.5s 进程启动）：`2^9≈3.5s`、`2^10≈4s`、`2^11≈14s`、`2^12≈55s`、`2^13≈3.5min`；不同机器需重新实测。
 - 低熵数据不要直接用裸 SHA-256：手机号/身份证可被字典攻击；生产要换 OPRF/加盐哈希（论文里的 OPRF 阶段）。
 - 三方进程都跑在同一台演示服务器上，这是“协议演示”，不是三方各自持机的真实部署。
+
+## 健康 Agent + 隐私层（`/agent`）
+
+打开 `http://<控制台>:8787/agent`，或从首页右上角「健康 Agent →」进入。它演示“用户提问 → 三方各自密文上传 → 真实 Qin-3 门限 PSI → DS/DE/HC Agent 分析与建议”的完整链路：
+
+- 控制台页面不再提供 A/B/C 文件输入，也没有“无隐私层”开关。控制台只保存三个 `staged_id`、各节点返回的条数/摘要/有效期，以及最终交集计数或 `⊥`。
+- **推荐：参与方专属一键链接。** 三方分别打开自己的 `http://<节点>:8788/participant?role=0|1|2&scenario=med`，选文件后点“生成密文并提交到本节点”即可。控制台 `/agent` 的参与方卡会自动给出这个链接；页面只有选文件、提交、下载密文包三个动作，不需要 Python、不需要工具包，也不需要先理解 `staged_id`。CSV/TSV 仍可自动识别列并选择元素列。
+- **可选：医疗 Agent 分析字段。** 如果 CSV 表头包含白名单字段，参与方页会列出“医疗 Agent 分析字段”复选框；勾选后这些字段和元素哈希一起放进同一个密文信封。P0 可识别 `sleep_hours/steps/resting_hr/night_wakeups/sex/age`，P1 可识别 `hemoglobin/tsh/diagnosis_code`，P2 可识别 `risk_rule/risk_level/recommended_test/followup_days`。勾选 `cohort` 列的“只分析共同队列”后，节点只聚合 `cohort=shared` 的行；该标记不会离开节点。
+- 节点管理员页仍是 `/node?role=0|1|2&scenario=med`，支持拖拽、粘贴和“载入样例并直接上传”。文件只在参与方浏览器内读取并做 SHA-256（截取 128 位），再用该节点 RSA 公钥封装成信封；HTTPS 走 RSA-OAEP-256 + AES-256-CTR + HMAC-SHA256，纯 HTTP 调试走 RSA-OAEP-256 + SHA-256-CTR + HMAC-SHA256。页面只提交密文信封。
+- **离线密文包（参与方不打开 Demo）**：参与方可以先只下载节点公钥 `node-pubkey.pem`，在自己的电脑运行 `demo/scripts/participant-upload.cmd`（Windows）或 `participant-upload.sh`（Linux/macOS）生成本地加密的 `envelope-P0.json`，再通过微信/U 盘/邮件交给控制台。控制台在 `/node` 顶部切换到“方式二 · 导入参与方 envelope.json”，选择文件导入；节点解封后只暂存本角色 32-hex 哈希；整个过程参与方不需要打开 Demo 页面，也不需要把明文交给任何人。示例：
+
+  ```powershell
+  demo\scripts\participant-upload.cmd --role 0 --file med_A.txt --scenario med ^
+    --pubkey-file node-pubkey.pem --offline-output envelope-P0.json
+  ```
+
+  ```bash
+  python3 demo/scripts/participant_upload.py --role 0 --file med_A.csv --scenario med \
+    --column 1 --header --pubkey-file node-pubkey.pem --offline-output envelope-P0.json
+  ```
+
+  需要让 Agent 做群体趋势分析时，用结构化上传；节点仍只做本地聚合，控制台只收统计：
+
+  ```bash
+  python3 demo/scripts/participant_upload.py --role 0 --file med_A.csv --scenario med \
+    --column tag --analysis-template med-auto --scope cohort \
+    --node http://<节点>:8788
+  ```
+
+  密文包只包含 RSA 信封、角色、条数、摘要和公钥指纹，不包含任何明文元素；控制台和 Demo 服务都不应接触参与方原始文件。参与方有网络时也可以把 `--offline-output` 换成 `--node http://<节点>:8788` 直接提交，效果相同。
+  离线 CLI 与节点一样需要 OpenSSL 做 RSA-OAEP；Windows 没装 Git/OpenSSL 时设置 `PSI_OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe`。
+- 节点只在内存解封本角色的 32-hex 哈希，并写入 0600 暂存文件；不接收原始标签，不把哈希或信封回传给控制台。页面展示公钥指纹、角色绑定的 AAD 和截断密文 `ct`，便于现场说明“控制台看到的是引用，不是数据”。
+- 控制台用 `POST /api/agent/staged` 核对每个 `staged_id` 的角色、场景、条数、摘要和有效期；三个都核对通过后才允许运行。门限 `k` 范围为 `1..三方最小上传条数`。
+- 运行后控制台调用分布式 Qin-3：P1/P2 先启动，P0 最后启动并在本节点本地持有交集；控制台只读取交集条数、门限结论和时序，不读取交集哈希、明细或密文信封。未达到门限时只返回 `⊥`。
+- PSI 通过后，P0/P1/P2 各自的节点会对本角色白名单字段做本地聚合（均值、分位、比例、交叉计数、相关系数、类别 top-k），小样本类别 `<50` 合并为“其他/已抑制”。控制台 `/agent` 新增 `STEP 03.5 · 三方本地聚合画像` 卡片，只展示这些统计，不展示原始行、患者 ID、哈希或信封；DS Agent 会据此给出睡眠与步数关系、Hb<120 比例、高风险规则占比等群体趋势，而不是只复述交集条数。
+- 门限未通过时，协议只返回 `⊥`；三方聚合画像保留在节点侧，`profiles` 为空、`profile_boundary.reason=decision_reject`，控制台和 Agent 都不会收到。
+- DS Agent 负责睡眠/活动/心率趋势分析，DE Agent 负责检索医学证据，HC Agent 负责给出可执行建议；三者都只消费隐私层返回的最小聚合结果。
+- 页面审计卡片记录参与方上传、授权、计算、输出和撤销；审计只保存在服务进程内存中，重启即清空。P0 可通过本节点 `/node` 页面用 `run_id` 查看本地交集，控制台不会收到这些元素。
+- LLM 走 OpenAI 兼容接口。推荐把配置写到 `demo/llm.env`（参考 `demo/llm.env.example`，该文件已被 .gitignore 忽略），服务会自动加载；也可用环境变量 `PSI_AGENT_LLM_BASE_URL`、`PSI_AGENT_LLM_API_KEY`、`PSI_AGENT_LLM_MODEL`、`PSI_AGENT_LLM_MAX_TOKENS`、`PSI_AGENT_LLM_TIMEOUT`。未配置 Key 时自动回退本地规则，页面显示“本地规则回退”。
+- 默认模型使用 `gpt-5.4-mini`（同一提示实测约 3–5s）；`deepseek-v4-flash-vision-exp` 在同一任务上实测约 40s，容易让现场误以为 PSI 很慢。响应里的 `timings` 会分别给出聚合画像、PSI、LLM 和总耗时，页面也会显示这四项拆分。
+- 实验室服务器出网受限（LYS 全断、new1 仅 HTTP 且被校园认证页劫持）时，运行 `demo/llm-tunnel.cmd` 会在本机启动 `127.0.0.1:18080` 的 CONNECT 代理，并用 SSH 反向隧道把服务器的 LLM 请求转回本机出网；用 `python tools/llm_tunnel.py --status` 查看状态，`--stop` 停止。本机关机或隧道断开时服务器会自动回退本地规则。
+- API：`GET /api/node/pubkey`（节点公钥、指纹与可接受信封版本）、`GET /api/node/pubkey.pem`（下载 PEM，供离线 CLI 使用）、`POST /api/node/stage`（只接受 `{role, envelope, scenario, ttl}`，裸 `set/hashes` 返回 400）、`GET /api/node/staged?max_age=300`（最近上传的元数据，不含集合）、`GET /api/node/profile?id=<staged_id>`（节点本地聚合画像，只返回统计）、`POST /api/agent/staged`（只返回角色/条数/摘要/有效期）、`GET /api/agent/staged/live`（控制台自动发现用，只返回元数据）、`POST /api/agent/run`（只接受 `distributed + direct + staged`，拒绝 `envelopes/set_a/raw_demo/mock`）、`POST /api/agent/revoke`、`GET /api/agent/audit?limit=20`。
+- 节点需要 `openssl` 做 RSA-OAEP 解封：Linux 用 `/usr/bin/openssl`；Windows 会自动查找 Git/OpenSSL 自带路径，找不到时设置 `PSI_OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe`。缺失时 `/api/node/pubkey` 返回 503。
+- 口径：当前实现是半诚实模型下的 Qin-3 概率门限 PSI 演示，输入令牌是 `SHA-256(元素)` 截断，不是 OPRF，不能宣称可抵抗低熵标签字典攻击，也不是零知识 PSI。医疗/基因只使用合成数据。
+
+回归脚本：
+
+```bash
+python work/test_agent_api.py
+python work/test_participant_upload.py
+node work/test_agent_ui.js
+```
+
+`test_agent_api.py` 会自起一个临时节点服务，用真实 `/api/node/stage` 接收三份密文信封，只把 PSI 执行器替换成确定性桩，验证角色/场景绑定、裸集合拒绝、控制台无数据字段、旧版仅哈希上传不释放画像，以及 v3 结构化上传经 `/api/node/profile` 返回聚合统计且不泄露原始 ID/哈希。`test_participant_upload.py` 会验证 CLI 直传、离线 envelope 生成、节点导入、staged 元数据，以及 `--analysis-template med-auto --scope cohort` 的 400 人聚合画像。`test_agent_ui.js` 默认也会自起临时控制台，验证三张参与方卡、密文预览、门限超限提示、聚合画像卡渲染、参与方网页端结构化上传和移动端不溢出；设置 `PSI_BASE` 时改为对已部署环境做只读 UI 检查。
 
 ## 组件页与验收证据
 
@@ -322,7 +377,7 @@ demo/
     app.py            # 零依赖 HTTP 服务：静态文件 + config/run/progress/cancel/bench/version/selfcheck
     orchestrator.py   # mock 估算 + live 进程编排 + stdout 实时解析 + 取消
     diagnostics.py    # 部署自检：版本、LAN 地址、前端/后端/bench/任务状态
-    scenarios.py      # 三个场景的文案、默认参数、业务动作
+    scenarios.py      # 四个场景的文案、默认参数、业务动作
   web/
     index.html        # 5 屏
     styles.css        # 深色演示主题
@@ -512,7 +567,8 @@ export PAPER_PSI_ALICE_BIN="$HOME/psi-demo/paper-psi/blazingfast/src/alice"
 
 `/psi2p` 是两方专用页面：Alice 和 Bob 各自打开自己节点上的 HTTPS 上传页
 （Alice `https://59.70.82.96:8443/psi2p/node?role=alice`，Bob `https://59.70.82.129:8444/psi2p/node?role=bob`），
-把自己的 `stage_id` 填到调度台即可运行；调度台只保存 `stage_id`、条数和交集基数。
+上传后调度台会自动发现并填入双方的 `stage_id`（仍可手填），确认后即可运行；
+调度台只保存 `stage_id`、条数、有效期和交集基数。
 `/orchestrate` 仍保留为可拖拽编排的查看页；旧版浏览器直传已统一停用，
 上传请走 `/psi2p` 的 HTTPS 参与方页面。
 Alice/Bob 的上传按钮只请求各自节点，浏览器到节点走 HTTPS，并在浏览器内先用节点公钥做
@@ -547,7 +603,7 @@ RSA-OAEP + AES-256-CTR/HMAC-SHA256 信封加密；控制面通过 `trusted.pem` 
 ## 现在还不能做什么
 
 - 当前真实后端有两条：Qin-3 三方门限（角色 0/1/2）和两方 BlazingFastPSI 双节点；5 方、10 方仍是远期目标。
-- 默认运营上限是 `2^17`（131,072 条/方），可用 `PSI_MAX_ITEMS` 配置到 `2^20`；`2^18..2^20` 同时也是论文基准，页面会区分“本机实测”和“论文口径”。
+- 默认运营上限是 `2^20`（1,048,576 条/方）；`2^18..2^20` 同时也是论文基准，页面会区分“本机实测”和“论文口径”。
 - 真实文件模式已通过 `0002-real-data-input.patch` 支持哈希输入输出；浏览器负责把明文转成 32 位十六进制哈希，单方受 `PSI_MAX_ITEMS` 限制。生产环境要把裸 SHA-256 换成 OPRF/加盐哈希。
 - 页面上的“手动输入”只调用 Python 演示后端做集合求交，不代表真实 C++ PSI 已支持任意文件/名单；现场不要把本地求交耗时说成协议耗时。
 - 不接真实个人信息；所有数据为合成/演示数据。

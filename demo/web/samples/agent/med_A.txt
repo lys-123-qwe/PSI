@@ -1,0 +1,6 @@
+risk_fatigue
+risk_sleep_debt
+risk_low_activity
+a_sleep_6h
+a_steps_3000
+a_resting_hr_82

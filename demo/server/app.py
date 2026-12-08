@@ -23,6 +23,8 @@ import distributed  # noqa: E402
 import limits  # noqa: E402
 import node_agent  # noqa: E402
 import remote  # noqa: E402
+import agent_demo  # noqa: E402
+import agent_samples  # noqa: E402
 from backends import effective_backend  # noqa: E402
 from diagnostics import APP_VERSION, selfcheck, server_info  # noqa: E402
 from orchestrator import acquire_port_lock, bench, cancel, progress, run  # noqa: E402
@@ -30,9 +32,12 @@ from paper import run_paper_gs  # noqa: E402
 from paper_path import local_ready as paper_path_local_ready  # noqa: E402
 from paper_path import status as paper_path_status  # noqa: E402
 import psi2p  # noqa: E402
+import upload_crypto  # noqa: E402
 from scenarios import DISABLED_SCENARIOS, SCENARIOS, default_config  # noqa: E402
 
-MAX_BODY = 48 * 1024 * 1024  # 3 x 131,072 hashes fit comfortably
+MAX_BODY = 48 * 1024 * 1024
+# Three sets of 2^20 32-character hashes, including JSON line separators.
+MAX_THREE_PARTY_BODY = 112 * 1024 * 1024
 
 
 class RequestError(Exception):
@@ -58,6 +63,17 @@ def _scenario_payload() -> dict:
         "limits": limits.limits(),
         "component": component.versions(),
     }
+
+
+def _execute_psi(payload: dict) -> dict:
+    """Execute a PSI request through the same paths as /api/run."""
+    requested = str(payload.get("mode", "")).lower()
+    if requested == "distributed":
+        return distributed.run(payload)
+    if requested in {"live", "file"}:
+        backend = effective_backend()
+        return remote.proxy_run(payload) if backend.get("source") == "remote" else run(payload)
+    return run(payload)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -108,10 +124,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _body(self) -> dict:
+    def _body(self, max_body: int = MAX_BODY) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
-        if length > MAX_BODY:
-            raise RequestError(413, "请求体过大（上限 48MB；2^20 单方约 35MB，单机/转发模式请先抽样或改用分布式直传）")
+        if length > max_body:
+            raise RequestError(413, f"请求体过大（上限 {max_body // (1024 * 1024)} MiB）")
         if length <= 0:
             return {}
         chunks = []
@@ -161,8 +177,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/node", "/node.html"):
             self._file(os.path.join(WEB, "node.html"), "text/html; charset=utf-8")
             return
+        if path in ("/participant", "/participant.html"):
+            self._file(os.path.join(WEB, "participant.html"), "text/html; charset=utf-8")
+            return
         if path in ("/orchestrate", "/orchestrate.html"):
             self._file(os.path.join(WEB, "orchestrate.html"), "text/html; charset=utf-8")
+            return
+        if path in ("/agent", "/agent.html"):
+            self._file(os.path.join(WEB, "agent.html"), "text/html; charset=utf-8")
             return
         if path in ("/psi2p", "/psi2p.html"):
             self._file(os.path.join(WEB, "psi2p.html"), "text/html; charset=utf-8")
@@ -257,6 +279,21 @@ class Handler(BaseHTTPRequestHandler):
             except psi2p.Psi2PError as exc:
                 self._json(404, {"error": str(exc)})
             return
+        if path == "/api/psi2p/staged/live":
+            query = parse_qs(parsed.query)
+            raw_age = (query.get("max_age") or ["1800"])[0]
+            try:
+                max_age = float(raw_age)
+            except (TypeError, ValueError):
+                max_age = 1800.0
+            try:
+                self._json(200, psi2p.staged_live(
+                    (query.get("role") or [""])[0],
+                    max_age,
+                ))
+            except psi2p.Psi2PError as exc:
+                self._json(400, {"ok": False, "error": str(exc), "items": [], "total": 0})
+            return
         if path == "/api/psi2p/node/staged":
             if not psi2p.authorized(self.headers):
                 self._json(401, {"error": "节点令牌无效"})
@@ -266,6 +303,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, psi2p.staged_info((query.get("id") or [""])[0]))
             except psi2p.Psi2PError as exc:
                 self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/psi2p/node/staged/live":
+            if not psi2p.authorized(self.headers):
+                self._json(401, {"error": "节点令牌无效"})
+                return
+            query = parse_qs(parsed.query)
+            raw_age = (query.get("max_age") or ["1800"])[0]
+            try:
+                max_age = float(raw_age)
+            except (TypeError, ValueError):
+                max_age = 1800.0
+            try:
+                self._json(200, psi2p.list_staged(
+                    (query.get("role") or [""])[0],
+                    max_age,
+                ))
+            except psi2p.Psi2PError as exc:
+                self._json(400, {"ok": False, "role": (query.get("role") or [""])[0], "items": [], "total": 0, "error": str(exc)})
             return
         if path == "/api/psi2p/node/status":
             if not psi2p.authorized(self.headers):
@@ -304,6 +359,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/distributed/probe":
             self._json(200, distributed.probe())
             return
+        if path == "/api/node/pubkey.pem":
+            try:
+                material = upload_crypto.agent_public_material()
+                self._download("node-pubkey.pem", material["key"].encode("ascii"), "application/x-pem-file")
+            except ValueError as exc:
+                self._json(503, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"节点公钥不可用：{exc}"})
+            return
+        if path == "/api/node/pubkey":
+            try:
+                self._json(200, upload_crypto.agent_public_material())
+            except ValueError as exc:
+                self._json(503, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"节点公钥不可用：{exc}"})
+            return
         if path.startswith("/api/node/"):
             if not node_agent.authorized(self.headers):
                 self._json(401, {"error": "节点令牌无效"})
@@ -324,7 +396,23 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 staged_id = (query.get("id") or [""])[0]
                 try:
-                    self._json(200, node_agent.staged_info(staged_id))
+                    if staged_id:
+                        self._json(200, node_agent.staged_info(staged_id))
+                    else:
+                        max_age = (query.get("max_age") or ["300"])[0]
+                        self._json(200, {
+                            "ok": True,
+                            "node": node_agent.NODE_NAME,
+                            "staged": node_agent.list_staged(max_age),
+                        })
+                except ValueError as exc:
+                    self._json(404, {"error": str(exc)})
+                return
+            if path == "/api/node/profile":
+                query = parse_qs(parsed.query)
+                staged_id = (query.get("id") or [""])[0]
+                try:
+                    self._json(200, node_agent.profile(staged_id))
                 except ValueError as exc:
                     self._json(404, {"error": str(exc)})
                 return
@@ -365,6 +453,30 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/version":
             self._json(200, server_info(self.server.demo_host, self.server.demo_port, backend=effective_backend()))
+            return
+        if path == "/api/agent/audit":
+            query = parse_qs(parsed.query)
+            limit = (query.get("limit") or ["20"])[0]
+            self._json(200, {"runs": agent_demo.history(limit)})
+            return
+        if path == "/api/agent/staged/live":
+            query = parse_qs(parsed.query)
+            max_age = (query.get("max_age") or ["300"])[0]
+            try:
+                self._json(200, distributed.live_staged(max_age))
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"自动发现上传失败：{exc}"})
+            return
+        if path == "/api/agent/pubkey":
+            try:
+                self._json(200, upload_crypto.agent_public_material())
+            except ValueError as exc:
+                self._json(503, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"公钥不可用：{exc}"})
+            return
+        if path == "/api/agent/config":
+            self._json(200, agent_demo.llm_status())
             return
         if path == "/api/selfcheck":
             self._json(200, selfcheck(self.server.demo_host, self.server.demo_port))
@@ -607,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/distributed/run":
             try:
-                payload = self._body()
+                payload = self._body(MAX_THREE_PARTY_BODY)
             except RequestError as exc:
                 self._json(exc.status, {"error": exc.message})
                 return
@@ -689,13 +801,57 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._json(500, {"error": f"CCS23 后端异常：{exc}"})
             return
+        if path == "/api/agent/sample-upload":
+            try:
+                payload = self._body()
+                self._json(200, agent_samples.stage_bundled_samples(str(payload.get("dataset") or "small")))
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"内置样例上传失败：{exc}"})
+            return
+        if path == "/api/agent/staged":
+            try:
+                payload = self._body()
+                self._json(200, distributed.inspect_staged(
+                    payload.get("role"),
+                    str(payload.get("id", "")),
+                ))
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except distributed.DistributedError as exc:
+                self._json(400, {"error": str(exc)})
+            except (ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": f"暂存核对失败：{exc}"})
+            return
+        if path in {"/api/agent/run", "/api/agent/revoke", "/api/agent/contrast"}:
+            try:
+                payload = self._body()
+                if path == "/api/agent/run":
+                    result = agent_demo.run_agent(payload, _execute_psi, distributed.profiles)
+                elif path == "/api/agent/contrast":
+                    result = agent_demo.contrast(payload)
+                else:
+                    result = agent_demo.revoke(str(payload.get("run_id", "")))
+                self._json(200, result)
+            except RequestError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - surface a short demo error
+                self._json(500, {"error": f"Agent 运行失败：{exc}"})
+            return
         if path != "/api/run":
             self._json(404, {"error": "未知接口"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length > MAX_BODY:
-                self._json(413, {"error": "请求体过大（上限 48MB；2^20 单方约 35MB，单机/转发模式请先抽样或改用分布式直传）"})
+            if length > MAX_THREE_PARTY_BODY:
+                self._json(413, {"error": "请求体过大（上限 112 MiB）"})
                 return
             if length <= 0:
                 raw = b"{}"
@@ -713,14 +869,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 self._json(400, {"error": "请求体必须是 JSON 对象"})
                 return
-            requested = str(payload.get("mode", "")).lower()
-            if requested == "distributed":
-                result = distributed.run(payload)
-            elif requested in {"live", "file"}:
-                backend = effective_backend()
-                result = remote.proxy_run(payload) if backend.get("source") == "remote" else run(payload)
-            else:
-                result = run(payload)
+            result = _execute_psi(payload)
             self._json(200, result)
         except json.JSONDecodeError:
             self._json(400, {"error": "请求体不是合法 JSON"})
@@ -732,6 +881,9 @@ class DemoServer(ThreadingHTTPServer):
     """Threaded server that remembers the bind address for diagnostics."""
 
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets several stale consoles bind the same port and
+    # silently serve old code.  Refuse a second bind instead.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, address, handler, demo_host: str, demo_port: int):
         super().__init__(address, handler)
@@ -771,7 +923,15 @@ def main() -> None:
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr, flush=True)
         raise SystemExit(1) from None
-    httpd = DemoServer((args.host, args.port), Handler, args.host, args.port)
+    try:
+        httpd = DemoServer((args.host, args.port), Handler, args.host, args.port)
+    except OSError as exc:
+        print(
+            f"ERROR: 端口 {args.host}:{args.port} 已被占用（{exc}）；请先关闭旧的 demo 进程再启动。",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise SystemExit(1) from None
     tls_httpd = None
     if args.tls_port and args.tls_port != args.port:
         cert, key = _tls_material(args.tls_cert, args.tls_key)

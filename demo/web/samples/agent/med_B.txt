@@ -1,0 +1,6 @@
+risk_fatigue
+risk_sleep_debt
+risk_low_activity
+b_dx_fatigue
+b_lab_ferritin_low
+b_med_iron

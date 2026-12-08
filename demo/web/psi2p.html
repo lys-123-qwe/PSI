@@ -132,7 +132,8 @@
 
       <div class="two-grid">
         <section class="panel">
-          <div class="panel-label">STEP 01 · 填入两位参与方的 stage_id</div>
+          <div class="panel-label">STEP 01 · 双方 stage_id（上传后自动填入）</div>
+          <div class="check" id="autoStageHint">自动发现：正在查询 Alice / Bob 节点最近的上传…</div>
           <div class="field">
             <span>Alice 的 stage_id（只能来自 Alice 节点）</span>
             <input id="stageAlice" autocomplete="off" spellcheck="false" placeholder="例如 3f9c2a1b7d4e6f8091a2" />
@@ -159,6 +160,7 @@
               <option value="hash">快速：SHA-256 过滤比对（默认，秒级）</option>
               <option value="mpc">MPC：官方 F-count-SPDZ.mpc（变长桶，验证隐私链路）</option>
             </select>
+            <div class="check" id="gsEngineHint">正在探测当前控制台的 MP-SPDZ…</div>
           </div>
           <div class="field" id="gsProtocolField">
             <span>MPC 执行方式（仅 GS 引擎 = MPC）</span>

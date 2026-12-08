@@ -3,3 +3,4 @@ __pycache__/
 data/out/
 data/component-registry.json
 data/batch-raw-*.json
+llm.env

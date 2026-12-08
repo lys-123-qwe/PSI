@@ -19,6 +19,7 @@ import math
 import os
 import secrets
 import ssl
+import time
 from typing import Any
 from urllib import request
 
@@ -157,6 +158,7 @@ def size_test(
     ell, p = plan["ell"], plan["p"]
     total = plan["rounds"]
 
+    started = time.time()
     a = secrets.randbits(32) | 1
     b = secrets.randbits(32)
     challenges = [secrets.randbits(ell) for _ in range(total)]
@@ -192,6 +194,7 @@ def size_test(
         "rounds": total,
         "tau": tau,
         "hits": hits,
+        "elapsed_s": round(time.time() - started, 3),
         "accept": bool(accept),
         "decision": "accept" if accept else "reject",
         "estimated_intersection": round(estimated, 1),

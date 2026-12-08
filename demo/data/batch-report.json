@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-11-30 09:26:13",
+  "generated_at": "2026-12-07 08:18:05",
   "mode": "direct",
-  "groups": 8,
+  "groups": 1,
   "size": 100,
-  "passed": 8,
-  "failed": 0,
+  "passed": 0,
+  "failed": 1,
   "probe": {
     "configured": true,
     "enabled": true,
@@ -31,157 +31,19 @@
         "b": 100,
         "c": 100
       },
-      "common": 60,
-      "threshold": 60,
+      "common": 30,
+      "threshold": 30,
       "expected": "accept",
-      "decision": "accept",
-      "intersection_size": 60,
-      "wall_s": 1.04,
-      "total_s": 0.193586,
-      "comm_mb": 1.766,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 2,
-      "scenario": "ride",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 60,
-      "threshold": 60,
-      "expected": "accept",
-      "decision": "accept",
-      "intersection_size": 60,
-      "wall_s": 1.04,
-      "total_s": 0.184919,
-      "comm_mb": 1.766,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 3,
-      "scenario": "gene",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 60,
-      "threshold": 60,
-      "expected": "accept",
-      "decision": "accept",
-      "intersection_size": 60,
-      "wall_s": 1.04,
-      "total_s": 0.179646,
-      "comm_mb": 1.766,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 4,
-      "scenario": "ad",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 60,
-      "threshold": 60,
-      "expected": "accept",
-      "decision": "accept",
-      "intersection_size": 60,
-      "wall_s": 1.07,
-      "total_s": 0.180186,
-      "comm_mb": 1.766,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 5,
-      "scenario": "ride",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 40,
-      "threshold": 50,
-      "expected": "reject",
-      "decision": "reject",
-      "intersection_size": 0,
-      "wall_s": 1.04,
-      "total_s": 0.167388,
-      "comm_mb": 1.805,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 6,
-      "scenario": "gene",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 40,
-      "threshold": 50,
-      "expected": "reject",
-      "decision": "reject",
-      "intersection_size": 0,
-      "wall_s": 1.04,
-      "total_s": 0.171173,
-      "comm_mb": 1.805,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 7,
-      "scenario": "ad",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 40,
-      "threshold": 50,
-      "expected": "reject",
-      "decision": "reject",
-      "intersection_size": 0,
-      "wall_s": 1.04,
-      "total_s": 0.167519,
-      "comm_mb": 1.805,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
-    },
-    {
-      "group": 8,
-      "scenario": "ride",
-      "sizes": {
-        "a": 100,
-        "b": 100,
-        "c": 100
-      },
-      "common": 40,
-      "threshold": 50,
-      "expected": "reject",
-      "decision": "reject",
-      "intersection_size": 0,
-      "wall_s": 1.04,
-      "total_s": 0.176586,
-      "comm_mb": 1.805,
-      "staged_cleared": true,
-      "passed": true,
-      "problems": []
+      "decision": null,
+      "intersection_size": null,
+      "wall_s": null,
+      "total_s": null,
+      "comm_mb": null,
+      "staged_cleared": null,
+      "passed": false,
+      "problems": [
+        "P0 暂存失败：HTTP 400 节点不再接受裸哈希集合；请由参与方页面加密成信封后上传"
+      ]
     }
   ]
 }

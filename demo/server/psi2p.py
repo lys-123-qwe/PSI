@@ -250,6 +250,31 @@ def mpc_capabilities() -> dict[str, Any]:
     try:
         import ptpsi_fcount
         caps = ptpsi_fcount.capabilities()
+        caps["local_available"] = bool(caps.get("available"))
+        caps["remote"] = False
+        caps["remote_console"] = ""
+        caps["remote_error"] = ""
+        if not caps["local_available"]:
+            remote = ptpsi_fcount.remote_capabilities()
+            caps["remote"] = bool(remote.get("available"))
+            caps["remote_console"] = str(remote.get("console") or "")
+            caps["remote_error"] = str(remote.get("error") or "")
+            if caps["remote"]:
+                caps["available"] = True
+                caps["protocol_default"] = (
+                    str(remote.get("protocol_default") or "")
+                    or str(caps.get("protocol_default") or "")
+                    or "semi2k"
+                )
+                for item in caps.get("protocols") or []:
+                    if item.get("id") == "semi2k":
+                        item["available"] = bool(remote.get("semi2k"))
+                    elif item.get("id") == "emulate":
+                        item["available"] = bool(remote.get("emulate"))
+                caps["note"] = (
+                    f"本机没有 MP-SPDZ；GS 的 F-count 将转发到 "
+                    f"{caps['remote_console']} 执行。"
+                )
         caps["error"] = ""
         return caps
     except Exception as exc:  # noqa: BLE001 - capability probe must stay JSON-safe
@@ -362,6 +387,79 @@ def staged_remote(role: str, stage_id: str) -> dict[str, Any]:
     data = _http_json(url, "/api/psi2p/node/staged?id=" + quote(str(stage_id or ""), safe=""), timeout=15)
     if str(data.get("role")) != str(role):
         raise Psi2PError(f"这个 stage_id 属于 {data.get('role')}，不能填在 {role} 这里")
+    return data
+
+
+def list_staged(role: str, max_age: float = 1800.0) -> dict[str, Any]:
+    """List recent stage uploads owned by this node.
+
+    Only safe coordination metadata is returned: stage id, element count,
+    digest, label and expiry.  The staged set, its plaintext and any
+    per-element hashes never leave the node through this call.
+    """
+    role = str(role or "").lower()
+    if role not in {"alice", "bob"}:
+        raise Psi2PError("role 只能是 alice 或 bob")
+    try:
+        window = float(max_age)
+    except (TypeError, ValueError):
+        window = 1800.0
+    window = max(1.0, min(window, STAGE_TTL))
+    _cleanup_staged()
+    now = _now()
+    cutoff = now - window
+    items: list[dict[str, Any]] = []
+    with _LOCK:
+        for item in _STAGED.values():
+            if item["role"] != role or item["created_at"] < cutoff:
+                continue
+            items.append({
+                "stage_id": item["stage_id"],
+                "role": item["role"],
+                "count": item["count"],
+                "mode": item["mode"],
+                "label": item["label"],
+                "node": item["node"],
+                "created_at": item["created_at"],
+                "expires_at": item["expires_at"],
+                "age_s": round(now - item["created_at"], 1),
+                "expires_in": max(0, round(item["expires_at"] - now, 1)),
+                "encrypted": bool(item.get("encrypted")),
+            })
+    items.sort(key=lambda entry: entry["created_at"], reverse=True)
+    return {
+        "ok": True,
+        "role": role,
+        "items": items,
+        "total": len(items),
+        "max_age": window,
+        "now": now,
+        "node": _env("PSI_NODE_NAME") or socket.gethostname(),
+        "note": "只返回 stage_id、条数和有效期；不返回集合、元素或哈希。",
+    }
+
+
+def staged_live(role: str, max_age: float = 1800.0) -> dict[str, Any]:
+    """Ask one node for its recent uploads through the control plane."""
+    url = _node_url(role)
+    path = "/api/psi2p/node/staged/live?role=%s&max_age=%s" % (
+        quote(str(role or ""), safe=""),
+        quote(str(max_age or 1800), safe=""),
+    )
+    try:
+        data = _http_json(url, path, timeout=10)
+    except Psi2PError as exc:
+        return {
+            "ok": False,
+            "role": str(role or "").lower(),
+            "url": url,
+            "items": [],
+            "total": 0,
+            "error": str(exc),
+        }
+    if str(data.get("role")) != str(role).lower():
+        raise Psi2PError(f"节点返回的角色是 {data.get('role')}，与请求的 {role} 不一致")
+    data["url"] = url
     return data
 
 
@@ -1089,6 +1187,69 @@ def _stop_node(base: str, run_id: str) -> None:
     except Psi2PError:
         pass
 
+
+def _proxy_mpc_run(payload: dict[str, Any], console: str) -> dict[str, Any]:
+    """Forward an MPC run to a Linux console that has MP-SPDZ binaries."""
+    console = str(console or "").strip().rstrip("/")
+    if not console:
+        raise Psi2PError("远端 MPC 控制台地址为空")
+    started = _now()
+    body = json.dumps(payload).encode("utf-8")
+    req = request.Request(
+        console + "/api/psi2p/run",
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with request.build_opener(request.ProxyHandler({})).open(req, timeout=1200) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            detail = str(exc)
+        message = detail
+        try:
+            parsed = json.loads(detail)
+            if isinstance(parsed, dict) and parsed.get("error"):
+                message = str(parsed["error"])
+        except Exception:  # noqa: BLE001
+            pass
+        message = message.replace("两方 PSI 接口异常：", "", 1)
+        if "PSI_MPC_MAX_SET" in message or "桶宽超限" in message:
+            message = message.rstrip("。") + "。处理办法：大幅提高门限 k，或把 GS 引擎改成 SHA-256。"
+        raise Psi2PError(message) from None
+    except Exception as exc:  # noqa: BLE001
+        raise Psi2PError(f"远端 MPC 控制台 {console} 不可用：{exc}") from None
+    if not isinstance(data, dict):
+        raise Psi2PError("远端 MPC 控制台返回的不是 JSON 对象")
+
+    elapsed = round(_now() - started, 3)
+    gs = data.get("gs") if isinstance(data.get("gs"), dict) else {}
+    gs_s = float(gs.get("elapsed_s") or 0.0)
+    psi_values = []
+    for role in ("alice", "bob"):
+        node = data.get(role) if isinstance(data.get(role), dict) else {}
+        value = node.get("elapsed_s")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            psi_values.append(float(value))
+    psi_s = max(psi_values) if psi_values else 0.0
+    data["elapsed_s"] = elapsed
+    data["timings"] = {
+        "stage_lookup_s": 0.0,
+        "gs_s": round(gs_s, 3),
+        "psi_s": round(psi_s, 3),
+        "orchestration_s": round(max(0.0, elapsed - gs_s - psi_s), 3),
+    }
+    data["mpc_execution"] = {"mode": "remote-console", "console": console}
+    note = str(data.get("note") or "").strip()
+    data["note"] = (note + " " if note else "") + (
+        f"MPC（F-count）由远端控制台 {console} 执行；本机只转发请求。"
+    )
+    return data
+
+
 def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
     alice_url = _check_url(payload.get("alice_url"), "Alice 节点")
     bob_url = _check_url(payload.get("bob_url"), "Bob 节点")
@@ -1123,8 +1284,10 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
     alice_host = str(payload.get("alice_advertise_host") or _host_of(alice_url)).strip()
     relay_host = str(payload.get("relay_advertise_host") or _host_of(relay_url or alice_url)).strip()
 
+    stage_started = _now()
     alice_stage_info = _http_json(alice_url, f"/api/psi2p/node/staged?id={alice_stage}", timeout=15)
     bob_stage_info = _http_json(bob_url, f"/api/psi2p/node/staged?id={bob_stage}", timeout=15)
+    stage_lookup_s = _now() - stage_started
     if str(alice_stage_info.get("role")) != "alice":
         raise Psi2PError("alice_stage 不是 Alice 节点上的输入")
     if str(bob_stage_info.get("role")) != "bob":
@@ -1132,7 +1295,9 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
 
     started = _now()
     gs_result: dict[str, Any] | None = None
+    gs_wall_s = 0.0
     if payload.get("gs_gate"):
+        gs_started = _now()
         if threshold is None:
             raise Psi2PError("启用 pTPSI 概率门限时必须先填门限 k")
         engine = str(payload.get("gs_engine") or "hash").lower()
@@ -1140,24 +1305,34 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
             raise Psi2PError("gs_engine 只能是 hash 或 mpc")
         if engine == "mpc":
             import ptpsi_fcount
+            local_caps = ptpsi_fcount.capabilities()
+            if not local_caps.get("available"):
+                remote = ptpsi_fcount.remote_capabilities()
+                if remote.get("available"):
+                    return _proxy_mpc_run(payload, str(remote.get("console") or ""))
             protocol = str(payload.get("gs_protocol") or "").lower()
             if protocol == "auto":
                 protocol = ""
             if protocol not in {"", "emulate", "semi2k"}:
                 raise Psi2PError("gs_protocol 只能是 auto、emulate 或 semi2k")
-            gs_result = ptpsi_fcount.mpc_size_test(
-                alice_url, bob_url, alice_stage, bob_stage, threshold,
-                payload.get("gs_rounds"),
-                payload.get("gs_max_set"),
-                protocol or None,
-            )
+            try:
+                gs_result = ptpsi_fcount.mpc_size_test(
+                    alice_url, bob_url, alice_stage, bob_stage, threshold,
+                    payload.get("gs_rounds"),
+                    payload.get("gs_max_set"),
+                    protocol or None,
+                )
+            except RuntimeError as exc:
+                raise Psi2PError(str(exc)) from None
         else:
             import ptpsi
             gs_result = ptpsi.size_test(
                 alice_url, bob_url, alice_stage, bob_stage, threshold,
                 payload.get("gs_rounds"),
             )
+        gs_wall_s = _now() - gs_started
         if not gs_result["accept"]:
+            elapsed = round(_now() - started, 3)
             return {
                 "ok": True,
                 "available": True,
@@ -1173,7 +1348,13 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
                 "gs": gs_result,
                 "input_a": int(alice_stage_info.get("count", 0)),
                 "input_b": int(bob_stage_info.get("count", 0)),
-                "elapsed_s": round(_now() - started, 3),
+                "elapsed_s": elapsed,
+                "timings": {
+                    "stage_lookup_s": round(stage_lookup_s, 3),
+                    "gs_s": round(gs_wall_s, 3),
+                    "psi_s": 0.0,
+                    "orchestration_s": round(max(0.0, elapsed - gs_wall_s), 3),
+                },
                 "cleanup": {
                     "alice_staged_cleared": False,
                     "bob_staged_cleared": False,
@@ -1184,12 +1365,14 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
 
     alice_tls: dict[str, Any] = {}
     bob_tls: dict[str, Any] = {}
+    tls_started = _now()
     try:
         alice_tls = (_http_json(alice_url, "/api/psi2p", timeout=10) or {}).get("tls") or {}
         bob_tls = (_http_json(bob_url, "/api/psi2p", timeout=10) or {}).get("tls") or {}
     except Psi2PError:
         alice_tls = {}
         bob_tls = {}
+    tls_probe_s = _now() - tls_started
     tls_requested = payload.get("tls", True) is not False
     tls_ready = tls_requested and bool(alice_tls.get("enabled")) and bool(bob_tls.get("enabled"))
     if tls_requested and not tls_ready:
@@ -1204,6 +1387,7 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
     bob_run = ""
     relay_id = ""
     relay_final: dict[str, Any] = {"used": False}
+    psi_started = _now()
     try:
         alice_start = _http_json(alice_url, "/api/psi2p/node/start", {
             "role": "alice",
@@ -1294,6 +1478,15 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
             if decision == "reject":
                 # TPSI fallback: below k the only output is ⊥.
                 reported_intersection = None
+        psi_wall_s = _now() - psi_started
+        node_elapsed = [
+            float(value) for value in (
+                alice_now.get("elapsed_s"), bob_now.get("elapsed_s"),
+            )
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        ]
+        psi_s = max(node_elapsed) if node_elapsed else psi_wall_s
+        elapsed = round(_now() - started, 3)
         result = {
             "ok": ok,
             "available": True,
@@ -1320,7 +1513,14 @@ def run_distributed(payload: dict[str, Any]) -> dict[str, Any]:
             "bob_port": bob_port if transport == "relay" else port,
             "alice_host": alice_host,
             "bob_peer": bob_peer if bob_run else "",
-            "elapsed_s": round(_now() - started, 3),
+            "elapsed_s": elapsed,
+            "timings": {
+                "stage_lookup_s": round(stage_lookup_s, 3),
+                "gs_s": round(gs_wall_s, 3),
+                "psi_s": round(psi_s, 3),
+                "orchestration_s": round(max(0.0, elapsed - gs_wall_s - psi_s), 3),
+                "tls_probe_s": round(tls_probe_s, 3),
+            },
             "alice": {
                 "node": alice_stage_info.get("node"),
                 "run_id": alice_run,

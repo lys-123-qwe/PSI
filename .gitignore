@@ -36,3 +36,5 @@ demo/bin/
 
 # 节点本地 TLS 私钥与暂存文件（绝不入库/入包）
 demo/state/
+# 医疗 Agent 的本地 LLM 凭据（不要提交）
+demo/llm.env

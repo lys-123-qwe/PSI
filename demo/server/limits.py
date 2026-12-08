@@ -36,7 +36,7 @@ def limits() -> dict[str, Any]:
             "scope": "论文口径，不是本机实测",
             "n_log": 20,
             "gs_s": 7.36,
-            "note": "2^20 的 7.36s 来自论文 pTPSI 完整路径口径；Qin-3 真实文件演示默认运营上限为 2^17，可用 PSI_MAX_ITEMS 配置到 2^20。",
+            "note": "2^20 的 7.36s 来自论文 pTPSI 完整路径口径；Qin-3 真实文件演示默认运营上限为 2^20。",
         },
         "error_policy": [
             "单方超过 max_items_per_party 时拒绝启动，并提示先抽样",

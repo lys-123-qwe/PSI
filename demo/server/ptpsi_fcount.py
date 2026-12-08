@@ -12,11 +12,14 @@ only supplies the undefined P2_count and the per-round bucket lengths.
 """
 
 import hashlib
+import json
+import math
 import os
 import secrets
 import sys
 import time
 from typing import Any
+from urllib import request as urlrequest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEMO = os.path.dirname(HERE)
@@ -69,6 +72,82 @@ def capabilities() -> dict[str, Any]:
     }
 
 
+_REMOTE_CACHE: dict[str, Any] = {"key": "", "at": 0.0, "value": None}
+_REMOTE_TTL = 20.0
+
+
+def _remote_urls() -> list[str]:
+    """Return configured remote console URLs, env first then remote-mpc.txt."""
+    env = os.environ.get("PSI_MPC_REMOTE_CONSOLE", "").strip()
+    if env:
+        raw = env.replace(";", "\n").replace(",", "\n").splitlines()
+    else:
+        path = os.path.join(DEMO, "remote-mpc.txt")
+        if not os.path.isfile(path):
+            return []
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            raw = handle.readlines()
+    urls = []
+    for line in raw:
+        value = str(line).split("#", 1)[0].strip()
+        if value:
+            urls.append(value.rstrip("/"))
+    return urls
+
+
+def remote_capabilities() -> dict[str, Any]:
+    """Probe a Linux console that has MP-SPDZ, so Windows can delegate MPC."""
+    urls = _remote_urls()
+    key = ";".join(urls)
+    now = time.time()
+    cached = _REMOTE_CACHE.get("value")
+    if (
+        cached is not None
+        and _REMOTE_CACHE.get("key") == key
+        and now - float(_REMOTE_CACHE.get("at") or 0.0) < _REMOTE_TTL
+    ):
+        return cached
+    result: dict[str, Any] = {
+        "available": False,
+        "console": "",
+        "protocol_default": "",
+        "emulate": False,
+        "semi2k": False,
+        "mp_spdz": "",
+        "error": "" if urls else "未配置远端 MPC 控制台（可设置 PSI_MPC_REMOTE_CONSOLE 或 demo/remote-mpc.txt）",
+    }
+    opener = urlrequest.build_opener(urlrequest.ProxyHandler({}))
+    errors = []
+    for url in urls:
+        try:
+            req = urlrequest.Request(
+                url + "/api/psi2p/config",
+                headers={"Accept": "application/json"},
+                method="GET",
+            )
+            with opener.open(req, timeout=2.0) as response:
+                cfg = json.loads(response.read().decode("utf-8"))
+            mpc = cfg.get("mpc") or {}
+            if mpc.get("available"):
+                result.update({
+                    "available": True,
+                    "console": url,
+                    "protocol_default": str(mpc.get("protocol_default") or ""),
+                    "emulate": bool(mpc.get("emulate")),
+                    "semi2k": bool(mpc.get("semi2k")),
+                    "mp_spdz": str(mpc.get("mp_spdz") or ""),
+                    "error": "",
+                })
+                break
+            errors.append(f"{url}: 控制台在线但 MP-SPDZ 未就绪")
+        except Exception as exc:  # noqa: BLE001 - probe must stay JSON-safe
+            errors.append(f"{url}: {exc}")
+    if not result["available"] and errors:
+        result["error"] = "；".join(errors[-2:])
+    _REMOTE_CACHE.update({"key": key, "at": now, "value": result})
+    return result
+
+
 def mpc_size_test(
     alice_url: str,
     bob_url: str,
@@ -110,9 +189,13 @@ def mpc_size_test(
     cap = int(max_set if max_set is not None else os.environ.get("PSI_MPC_MAX_SET", "64"))
     cap = max(1, min(cap, 64))
     if biggest > cap:
+        ratio = float(biggest) / float(cap)
+        need_bits = max(0, int(math.ceil(math.log(max(1.0, ratio), 2))))
+        min_k = 2 ** max(0, ell + need_bits - 2) + 1
         raise RuntimeError(
-            f"GS 桶最大 {biggest} 条，超过 PSI_MPC_MAX_SET={cap}；"
-            "不能静默截断，否则 F-count 会算错"
+            f"MPC F-count 桶宽超限：当前单桶最大 {biggest} 条，适配层上限 {cap}。"
+            f"当前 k={threshold}、ℓ={ell}；在这份数据量下请把 k 提高到约 {min_k} 以上，"
+            "或把 GS 引擎改成 SHA-256。不能静默截断，否则 F-count 会算错。"
         )
     lengths_a = [len(row) for row in rows_a]
     lengths_b = [len(row) for row in rows_b]
@@ -138,6 +221,8 @@ def mpc_size_test(
     timeout = float(os.environ.get("PSI_MPC_TIMEOUT", "900"))
     started = time.time()
     run_fcount._compile(mp_spdz, program, source, timeout)
+    compile_s = time.time() - started
+    run_started = time.time()
     if emulate:
         with run_fcount.InputGuard(mp_spdz, _flatten(rows_a) + _flatten(rows_b)):
             output = run_fcount._run_emulate(mp_spdz, program, timeout)
@@ -145,7 +230,8 @@ def mpc_size_test(
         with run_fcount.InputGuard(mp_spdz, _flatten(rows_a), _flatten(rows_b)):
             output = run_fcount._run_semi2k(mp_spdz, program, timeout)
     compare = run_fcount._parse_output(output)
-    elapsed = round(time.time() - started, 3)
+    run_s = time.time() - run_started
+    elapsed = round(compile_s + run_s, 3)
     return {
         "ok": True,
         "stage": "gs-mpc",
@@ -168,6 +254,8 @@ def mpc_size_test(
         "count_revealed": False,
         "accept": bool(compare),
         "decision": "accept" if compare else "reject",
+        "compile_s": round(compile_s, 3),
+        "run_s": round(run_s, 3),
         "elapsed_s": elapsed,
         "circuit": "F-count-SPDZ.mpc",
         "circuit_adapter": "fcount/F-count-SPDZ.runtime.mpc.in",

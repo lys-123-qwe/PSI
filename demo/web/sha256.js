@@ -84,4 +84,5 @@
   }
 
   window.sha256Hex = (text) => digestBytes(utf8Bytes(String(text)));
+  window.sha256BytesHex = (bytes) => digestBytes(bytes);
 })();

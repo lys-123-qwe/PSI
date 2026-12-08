@@ -1,0 +1,6 @@
+risk_fatigue
+risk_sleep_debt
+risk_low_activity
+c_rule_sleep
+c_rule_activity
+c_rule_fatigue

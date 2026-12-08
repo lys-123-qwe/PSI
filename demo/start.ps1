@@ -1,7 +1,10 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 $env:PYTHONUNBUFFERED = "1"
+if (-not $env:PSI_AGENT_LLM_USE_CODEX_CONFIG) {
+    $env:PSI_AGENT_LLM_USE_CODEX_CONFIG = "1"
+}
 $port = if ($env:PORT) { [int]$env:PORT } else { 8787 }
 $bindHost = if ($env:HOST) { $env:HOST } else { "127.0.0.1" }
 
@@ -57,9 +60,17 @@ if ($env:PSI_REMOTE) {
 } else {
     Write-Host "  remote backend: not configured (demo mode only)"
 }
+$pythonExe = $python[0]
+$pythonPrefix = if ($python.Length -gt 1) { $python[1..($python.Length - 1)] } else { @() }
+
+# Bring up the LLM reverse tunnel (best effort; servers fall back to local rules if it fails).
+try {
+    & $pythonExe @pythonPrefix (Join-Path $root "tools\llm_tunnel.py") | Out-Host
+} catch {
+    Write-Host "  llm tunnel: not started ($($_.Exception.Message))"
+}
+
 if (-not $env:PSI_NO_BROWSER) {
     Start-Process "http://127.0.0.1:$port" | Out-Null
 }
-$pythonExe = $python[0]
-$pythonPrefix = if ($python.Length -gt 1) { $python[1..($python.Length - 1)] } else { @() }
 & $pythonExe @pythonPrefix -u "server/app.py" --host $bindHost --port $port

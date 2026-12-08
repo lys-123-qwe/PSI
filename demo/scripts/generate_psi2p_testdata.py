@@ -202,15 +202,151 @@ README = """# 两方 PSI 测试数据（Alice / Bob）
 """
 
 
+SCALE_1M_FOLDER = "07_scale_1m"
+SCALE_128K_FOLDER = "08_scale_128k"
+
+
+def build_scale_1m(out: str) -> dict:
+    """One Alice/Bob pair at exactly 2**20 = 1,048,576 entries each.
+
+    Matches the 2^20 benchmark in PSI2P_DEPLOY.md 5.1: both sides 1,048,576,
+    intersection 524,288. Values stay inside 32-bit so the upload page can use
+    raw-integer encoding.
+    """
+    n = 2 ** 20
+    common = 2 ** 19
+    alice = ["9%08d" % i for i in range(n)]
+    bob = ["9%08d" % i for i in range(common)] + ["8%08d" % i for i in range(n - common)]
+    if len(alice) != n or len(bob) != n:
+        raise SystemExit("scale_1m: row count mismatch")
+    sizes = {
+        "alice": write(os.path.join(out, SCALE_1M_FOLDER, "alice.txt"), alice),
+        "bob": write(os.path.join(out, SCALE_1M_FOLDER, "bob.txt"), bob),
+    }
+    actual = len(set(alice) & set(bob))
+    if actual != common:
+        raise SystemExit("scale_1m: intersection %d != %d" % (actual, common))
+    group = {
+        "folder": SCALE_1M_FOLDER,
+        "mode": "raw",
+        "alice_unique": n,
+        "bob_unique": n,
+        "expected_intersection": common,
+        "bytes": sizes,
+        "note": "2^20 x 2^20, intersection 2^19 = 524,288; same shape as PSI2P_DEPLOY 5.1.",
+    }
+    manifest = {
+        "schema": "psi2p-testdata/v1",
+        "generator": "demo/scripts/generate_psi2p_testdata.py --scale-1m",
+        "note": "Single 2^20 two-party PSI group; no threshold k, only intersection cardinality.",
+        "groups": [group],
+    }
+    with open(os.path.join(out, "expected.json"), "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return manifest
+
+
+SCALE_1M_README = """# Two-party PSI test data: 2^20 x 2^20
+
+Alice and Bob each have 1,048,576 rows, intersection 524,288 (2^19).
+
+| File | Rows | Range | Note |
+|---|---|---|---|
+| alice.txt | 1,048,576 | 900000000-901048575 | full Alice set |
+| bob.txt | 1,048,576 | first 524,288 shared with Alice, then 800000000-800524287 | unique half disjoint |
+
+Set PSI_MAX_ITEMS=1048576 on the server before uploading, otherwise the upload
+is rejected as over the per-party cap. Expected intersection cardinality: 524288.
+
+All values are synthetic; no real personal data.
+"""
+
+
+def build_scale_128k(out: str) -> dict:
+    """One Alice/Bob/Carol triple at exactly 2**17 = 131,072 entries each.
+
+    This is the largest set the three-party Qin-3 demo nodes accept
+    (PSI_MAX_ITEMS=131072). Intersection is 2**16 = 65,536, so k=60000
+    accepts and k=70000 rejects.
+    """
+    n = 2 ** 17
+    common = 2 ** 16
+    alice = ["3%08d" % i for i in range(n)]
+    bob = ["3%08d" % i for i in range(common)] + ["2%08d" % i for i in range(n - common)]
+    carol = ["3%08d" % i for i in range(common)] + ["1%08d" % i for i in range(n - common)]
+    if len(alice) != n or len(bob) != n or len(carol) != n:
+        raise SystemExit("scale_128k: row count mismatch")
+    sizes = {
+        "alice": write(os.path.join(out, SCALE_128K_FOLDER, "alice.txt"), alice),
+        "bob": write(os.path.join(out, SCALE_128K_FOLDER, "bob.txt"), bob),
+        "carol": write(os.path.join(out, SCALE_128K_FOLDER, "carol.txt"), carol),
+    }
+    actual = len(set(alice) & set(bob) & set(carol))
+    if actual != common:
+        raise SystemExit("scale_128k: 3-way intersection %d != %d" % (actual, common))
+    group = {
+        "folder": SCALE_128K_FOLDER,
+        "mode": "raw",
+        "alice_unique": n,
+        "bob_unique": n,
+        "carol_unique": n,
+        "expected_intersection": common,
+        "threshold_examples": {"accept": 60000, "reject": 70000},
+        "bytes": sizes,
+        "note": "三方 2^17 x 2^17 x 2^17, intersection 2^16 = 65,536; 节点上限 131,072。",
+    }
+    manifest = {
+        "schema": "psi2p-testdata/v1",
+        "generator": "demo/scripts/generate_psi2p_testdata.py --scale-128k",
+        "note": "Single 2^17 triple (P0/P1/P2); use capacity_n_log=17 and threshold 60000/70000.",
+        "groups": [group],
+    }
+    with open(os.path.join(out, "expected.json"), "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return manifest
+
+
+SCALE_128K_README = """# Three-party PSI test data: 2^17 x 2^17 x 2^17
+
+Alice, Bob and Carol each have 131,072 rows; the three-way intersection is
+65,536 (2^16).
+
+| File | Rows | Range | Note |
+|---|---|---|---|
+| alice.txt (P0) | 131,072 | 300000000-300131071 | full Alice set |
+| bob.txt (P1) | 131,072 | first 65,536 shared, then 200000000-200065535 | unique half disjoint |
+| carol.txt (P2) | 131,072 | first 65,536 shared, then 100000000-100065535 | unique half disjoint |
+
+This is exactly the current three-party node cap (PSI_MAX_ITEMS=131072).
+Use capacity 2^17 = 131,072. Expected intersection cardinality: 65,536.
+Threshold examples: k=60,000 accepts; k=70,000 returns bottom.
+
+All values are synthetic; no real personal data.
+"""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="output directory")
+    parser.add_argument("--scale-1m", action="store_true",
+                        help="only build the single 2^20 x 2^20 pair (07_scale_1m)")
+    parser.add_argument("--scale-128k", action="store_true",
+                        help="only build the single 2^17 x 2^17 pair (08_scale_128k)")
     args = parser.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
-    manifest = build(out)
+    if args.scale_1m and args.scale_128k:
+        raise SystemExit("--scale-1m 与 --scale-128k 只能选一个")
+    if args.scale_1m:
+        manifest, readme = build_scale_1m(out), SCALE_1M_README
+    elif args.scale_128k:
+        manifest, readme = build_scale_128k(out), SCALE_128K_README
+    else:
+        manifest, readme = build(out), README
     with open(os.path.join(out, "README.md"), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(README)
+        handle.write(readme)
     total = 0
     for group in manifest["groups"]:
         total += sum(group["bytes"].values())
